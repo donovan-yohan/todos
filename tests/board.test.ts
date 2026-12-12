@@ -1,0 +1,282 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import type { Database } from "bun:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { addColumn, deleteColumn, listColumns, resolveColumn, updateColumn } from "../src/columns.ts";
+import { openDb } from "../src/db.ts";
+import { addEvent, listEvents, markRead } from "../src/events.ts";
+import { rankNext } from "../src/next.ts";
+import { fireDueReminders } from "../src/reminders.ts";
+import { addTodo, attachSession, getTodo, listTodos, markDone, moveTodo, patchTodo, setAgentStatus, setWaiting, upsertPrStatus } from "../src/store.ts";
+
+let dir: string;
+let prev: string | undefined;
+let db: Database;
+const col = (name: string) => resolveColumn(db, name);
+const where = (id: string) => listColumns(db).find((c) => c.id === getTodo(db, id)!.column_id)!.name;
+const order = (name: string) =>
+  (db.query("SELECT title FROM todos WHERE column_id = ? ORDER BY position").all(col(name).id) as { title: string }[]).map((r) => r.title);
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "todos-board-"));
+  prev = process.env.TODOS_DB;
+  process.env.TODOS_DB = join(dir, "todos.db");
+  db = openDb();
+});
+afterEach(() => {
+  db.close();
+  if (prev === undefined) delete process.env.TODOS_DB;
+  else process.env.TODOS_DB = prev;
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe("Next up", () => {
+  function run(...args: string[]) {
+    return Bun.spawnSync([process.execPath, join(import.meta.dir, "../bin/todos.ts"), ...args], {
+      env: { ...process.env, TODOS_HOME: dir, PORT: "4747" },
+    });
+  }
+
+  function cli(...args: string[]) {
+    const proc = run("next", ...args);
+    expect(proc.exitCode).toBe(0);
+    return proc.stdout.toString().trim();
+  }
+
+  test("selects by zero-based offset without changing board order", () => {
+    expect(cli()).toBe("Nothing pressing.");
+    expect(cli("--json")).toBe("null");
+    const first = addTodo(db, { title: "First task", links: ["https://example.com/task"] });
+    const third = addTodo(db, { title: "Third task" });
+    const second = addTodo(db, { title: "Second task" });
+    moveTodo(db, first.id, "Todo", 0);
+    const before = listTodos(db);
+    expect(cli()).toContain(`${first.id}  First task · up next`);
+    expect(cli("0")).toBe(cli());
+    expect(cli("1")).toContain(`${second.id}  Second task · up next`);
+    expect(JSON.parse(cli("--json", "2"))).toMatchObject({ id: third.id });
+    expect(JSON.parse(cli("--json"))).toEqual({
+      id: first.id, title: "First task", project: "general", reason: "up next", detail: null,
+      links: ["https://example.com/task"], url: `http://127.0.0.1:4747/#${first.id}`,
+    });
+    expect(cli("3")).toBe("No Next up item at offset 3.");
+    expect(cli("3", "--json")).toBe("null");
+    expect(listTodos(db)).toEqual(before);
+  });
+
+  test("filters before the Todo cutoff and offset, with the same project, tag, search and view rules", () => {
+    const a = addTodo(db, { title: "Check invoice", project: "on-call", tags: ["review"] });
+    const b = addTodo(db, { title: "Fix invoice", project: "on-call", tags: ["fix"] });
+    for (let i = 0; i < 4; i++) addTodo(db, { title: "Other inbox" });
+    const urgent = addTodo(db, { title: "Other project", due_at: new Date(Date.now() - 60000).toISOString() });
+    expect(cli()).toContain(urgent.id);
+    expect(cli("--project", "On-call")).toContain(b.id);
+    expect(cli("1", "--project", "on-call")).toContain(a.id);
+    expect(cli("--project", "on-call", "--tag", "REVIEW", "--search", "INVOICE #review")).toContain(a.id);
+    expect(cli("--tag", "review", "--tag", "fix", "--project", "on-call")).toContain(b.id);
+    expect(cli("--project", "on-call", "--view", "attention", "--json")).toBe("null");
+    expect(cli("--project", "on-call", "--project", "general", "--view", "due")).toContain(urgent.id);
+    expect(run("next", "--view", "unknown").exitCode).toBe(1);
+    expect(run("next", "--project", "missing").exitCode).toBe(1);
+  });
+
+  test("matching reminders survive other projects' activity and CLI reads leave them unread", () => {
+    const a = addTodo(db, { title: "Page", project: "on-call", tags: ["triage"] });
+    const b = addTodo(db, { title: "Unrelated" });
+    addEvent(db, { todo_id: a.id, kind: "reminder", title: a.title });
+    for (let i = 0; i < 201; i++) addEvent(db, { todo_id: b.id, kind: "due", title: b.title });
+    const flags = ["--project", "on-call", "--view", "attention", "--tag", "triage", "--json"];
+    expect(JSON.parse(cli(...flags))).toMatchObject({ id: a.id, reason: "reminder" });
+    const result = run("activity", ...flags);
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout.toString())).toEqual([expect.objectContaining({ todo_id: a.id, read_at: null })]);
+    expect(JSON.parse(run("notifications", "--search", "unmatched", "--json").stdout.toString())).toEqual([]);
+    expect(listEvents(db).filter((e) => !e.read_at)).toHaveLength(202);
+  });
+
+  test("rejects invalid offsets", () => {
+    for (const offset of ["-1", "1.5", "abc", "9007199254740992"]) {
+      const proc = run("next", offset);
+      expect(proc.exitCode).toBe(1);
+      expect(proc.stderr.toString().trim()).toBe("Offset must be a non-negative integer.");
+    }
+  });
+
+  test("ranks deadlines, review flags, PRs, and reminders ahead of ordinary work", () => {
+    const now = new Date(2026, 11, 10, 12);
+    const before = new Date(2026, 11, 10, 10).toISOString();
+    const due = new Date(2026, 11, 10, 15).toISOString();
+    const overdue = addTodo(db, { title: "Overdue", due_at: before });
+    const blocked = addTodo(db, { title: "Blocked" });
+    setAgentStatus(db, blocked.id, "blocked");
+    const review = addTodo(db, { title: "Review" });
+    setAgentStatus(db, review.id, "review");
+    db.query("UPDATE todos SET status_at = ? WHERE id = ?").run(now.toISOString(), review.id);
+    const prUrl = "https://github.com/example/repo/pull/1";
+    const pr = addTodo(db, { title: "PR", links: [prUrl] });
+    upsertPrStatus(db, {
+      key: "example/repo#1", url: prUrl, owner: "example", repo: "repo", number: 1, title: "PR", state: "OPEN",
+      draft: false, unresolved: 1, threads_total: 1, author: "me", viewer_is_author: true, turn: "me",
+      turn_reason: "1 unresolved", updated_at: before, checked_at: before,
+    });
+    const reminder = addTodo(db, { title: "Reminder", column: "Waiting" });
+    addEvent(db, { todo_id: reminder.id, kind: "reminder", title: reminder.title });
+    const today = addTodo(db, { title: "Due today", due_at: due });
+    const active = addTodo(db, { title: "In progress", column: "In Progress" });
+    const next = addTodo(db, { title: "Next" });
+    markDone(db, addTodo(db, { title: "Done", due_at: before }).id);
+    const ranked = rankNext(listTodos(db), listColumns(db), listEvents(db), now);
+    expect(ranked.map(({ t, reason }) => [t.id, reason])).toEqual([
+      [overdue.id, "overdue"], [blocked.id, "blocked"], [pr.id, "your move"], [review.id, "needs review"],
+      [reminder.id, "reminder"], [today.id, "due today"], [active.id, "in progress"], [next.id, "up next"],
+    ]);
+  });
+});
+
+describe("columns", () => {
+  test("a new board has the default columns with backlog, done, and canceled folded", () => {
+    expect(listColumns(db).map((c) => `${c.name}:${c.type}:${c.collapsed ? "folded" : "open"}`)).toEqual([
+      "Backlog:backlog:folded", "Todo:todo:open", "In Progress:in_progress:open", "Waiting:waiting:open", "Done:done:folded", "Canceled:canceled:folded",
+    ]);
+  });
+
+  test("existing todos without a column land by status, waiting ones in Waiting", () => {
+    const a = addTodo(db, { title: "open" }), b = addTodo(db, { title: "busy", status: "in_progress" });
+    const c = addTodo(db, { title: "done" });
+    markDone(db, c.id);
+    setWaiting(db, b.id, "Sam", { remind_at: new Date(Date.now() + 3_600_000).toISOString() });
+    db.exec("UPDATE todos SET column_id = NULL, position = NULL");
+    db.close();
+    db = openDb();
+    expect([where(a.id), where(b.id), where(c.id)]).toEqual(["Todo", "Waiting", "Done"]);
+  });
+
+  test("new todos go to the top of their column; --column picks a column by name or work status", () => {
+    addTodo(db, { title: "first" });
+    addTodo(db, { title: "second" });
+    expect(order("Todo")).toEqual(["second", "first"]);
+    const b = addTodo(db, { title: "later", column: "backlog" });
+    expect([where(b.id), getTodo(db, b.id)!.status, getTodo(db, b.id)!.work_status]).toEqual(["Backlog", "open", "backlog"]);
+  });
+
+  test("moving sets status, order, and completed_at", () => {
+    const a = addTodo(db, { title: "a" }), b = addTodo(db, { title: "b" }), c = addTodo(db, { title: "c" });
+    moveTodo(db, a.id, "Todo", 0);
+    expect(order("Todo")).toEqual(["a", "c", "b"]);
+    moveTodo(db, b.id, "in progress");
+    expect([getTodo(db, b.id)!.status, getTodo(db, b.id)!.work_status]).toEqual(["in_progress", "in_progress"]);
+    moveTodo(db, b.id, "Done");
+    expect(getTodo(db, b.id)!.status).toBe("done");
+    expect(getTodo(db, b.id)!.completed_at).not.toBeNull();
+    moveTodo(db, b.id, "Todo", 1);
+    expect([getTodo(db, b.id)!.status, getTodo(db, b.id)!.completed_at]).toEqual(["open", null]);
+    expect(order("Todo")).toEqual(["a", "b", "c"]);
+  });
+
+  test("status changes from the CLI and API move the card", () => {
+    const a = addTodo(db, { title: "a" });
+    markDone(db, a.id);
+    expect(where(a.id)).toBe("Done");
+    patchTodo(db, a.id, { status: "open" });
+    expect(where(a.id)).toBe("Todo");
+    patchTodo(db, a.id, { status: "dismissed", completed_at: new Date().toISOString() });
+    expect(where(a.id)).toBe("Canceled");
+  });
+
+  test("waiting moves to Waiting; clear moves it to Todo; dragging out of Waiting clears who it waits on", () => {
+    const a = addTodo(db, { title: "a", status: "in_progress" });
+    const later = new Date(Date.now() + 3_600_000).toISOString();
+    setWaiting(db, a.id, "Sam", { remind_at: later });
+    expect(where(a.id)).toBe("Waiting");
+    setAgentStatus(db, a.id, "clear");
+    expect(where(a.id)).toBe("Todo");
+    setWaiting(db, a.id, "Sam", { remind_at: later });
+    moveTodo(db, a.id, "Todo");
+    expect([getTodo(db, a.id)!.agent_status, getTodo(db, a.id)!.waiting_on]).toEqual([null, null]);
+    moveTodo(db, a.id, "Waiting");
+    expect(getTodo(db, a.id)!.agent_status).toBe("waiting_on_reply");
+  });
+
+  test("blocked and needs review are my move: the card goes to Todo, even with an In Review column", () => {
+    const a = addTodo(db, { title: "a", status: "in_progress" });
+    setAgentStatus(db, a.id, "review");
+    expect([where(a.id), getTodo(db, a.id)!.agent_status]).toEqual(["Todo", "needs_review"]);
+    moveTodo(db, a.id, "In Progress");
+    setAgentStatus(db, a.id, "clear");
+    addColumn(db, { name: "In Review", type: "review", index: 3 });
+    setAgentStatus(db, a.id, "blocked");
+    expect(where(a.id)).toBe("Todo");
+    moveTodo(db, a.id, "In Review");
+    setAgentStatus(db, a.id, "review");
+    expect(where(a.id)).toBe("Todo");
+  });
+
+  test("a card in progress with a live session stays put and keeps the badge", () => {
+    const a = addTodo(db, { title: "a", status: "in_progress" });
+    attachSession(db, a.id, { agent: "claude", session_id: "s1", pane_id: "block:1" });
+    expect(getTodo(db, a.id)!.live_session).toBe(true);
+    setAgentStatus(db, a.id, "blocked");
+    expect([where(a.id), getTodo(db, a.id)!.agent_status]).toEqual(["In Progress", "blocked"]);
+    setWaiting(db, a.id, "Sam", { remind_at: new Date(Date.now() + 3_600_000).toISOString() });
+    expect(where(a.id)).toBe("In Progress");
+    // A session without a pane is not live.
+    const b = addTodo(db, { title: "b", status: "in_progress" });
+    attachSession(db, b.id, { agent: "claude", session_id: "s2" });
+    setAgentStatus(db, b.id, "review");
+    expect(where(b.id)).toBe("Todo");
+  });
+
+  test("signals never move cards out of backlog, done, or canceled", () => {
+    const a = addTodo(db, { title: "a", column: "Backlog" });
+    setAgentStatus(db, a.id, "blocked");
+    expect(where(a.id)).toBe("Backlog");
+    setWaiting(db, a.id, "Sam", { remind_at: new Date(Date.now() + 3_600_000).toISOString() });
+    expect(where(a.id)).toBe("Backlog");
+    const d = addTodo(db, { title: "d" });
+    markDone(db, d.id);
+    setAgentStatus(db, d.id, "review");
+    expect(where(d.id)).toBe("Done");
+  });
+
+  test("deleting keeps every status covered and moves the column's todos", () => {
+    const a = addTodo(db, { title: "a", column: "Backlog" });
+    expect(() => deleteColumn(db, col("Done").id)).toThrow(/Keep at least one done column/);
+    deleteColumn(db, col("Backlog").id);
+    expect(where(a.id)).toBe("Todo");
+    expect(listColumns(db).map((c) => c.position)).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  test("retyping a column moves its todos to the new status", () => {
+    const a = addTodo(db, { title: "a", column: "Backlog" });
+    updateColumn(db, col("Backlog").id, { name: "Shipped", type: "done" });
+    expect([getTodo(db, a.id)!.status, getTodo(db, a.id)!.completed_at === null]).toEqual(["done", false]);
+    expect(() => updateColumn(db, col("Todo").id, { type: "done" })).toThrow(/Keep at least one todo or backlog column/);
+  });
+});
+
+describe("activity log", () => {
+  test("reminders, deadlines, agent signals, and handoffs are logged", async () => {
+    const past = new Date(Date.now() - 60_000).toISOString();
+    const a = addTodo(db, { title: "remind me", remind_at: past, due_at: past });
+    await fireDueReminders(db, () => {});
+    setAgentStatus(db, a.id, "blocked", { reason: "creds", by: "claude" });
+    patchTodo(db, a.id, { handoff: "Pushed the fix" });
+    const kinds = listEvents(db).map((e) => e.kind).sort();
+    expect(kinds).toEqual(["blocked", "due", "handoff", "reminder"]);
+    expect(listEvents(db).find((e) => e.kind === "blocked")).toMatchObject({ detail: "creds", by: "claude", title: "remind me" });
+  });
+
+  test("unread first, most urgent first, then newest; read ones follow", () => {
+    const a = addTodo(db, { title: "a" });
+    addEvent(db, { todo_id: a.id, kind: "handoff", title: "h" });
+    addEvent(db, { todo_id: a.id, kind: "reminder", title: "r" });
+    addEvent(db, { todo_id: a.id, kind: "waiting", title: "w" });
+    const old = addEvent(db, { todo_id: a.id, kind: "due", title: "d" });
+    void old;
+    const due = listEvents(db).find((e) => e.kind === "due")!;
+    markRead(db, [due.id]);
+    expect(listEvents(db).map((e) => e.kind)).toEqual(["reminder", "waiting", "handoff", "due"]);
+    expect(markRead(db)).toBe(3);
+  });
+});

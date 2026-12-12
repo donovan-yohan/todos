@@ -1,0 +1,20 @@
+{
+  "name": "todos",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "todos": "./bin/todos.ts"
+  },
+  "scripts": {
+    "start": "bun run server.ts",
+    "todos": "bun run bin/todos.ts",
+    "test": "bun test",
+    "build:notifier": "bun run scripts/build-notifier.ts",
+    "install-agents": "bun run scripts/agents.ts install",
+    "uninstall-agents": "bun run scripts/agents.ts uninstall",
+    "build:ai": "bun run scripts/build-ai.ts",
+    "build:desktop": "bun run scripts/build-desktop.ts",
+    "install:desktop": "bun run scripts/install-desktop.ts"
+  }
+}

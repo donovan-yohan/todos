@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "quickadd",
+  "description": "The bundled Quick Add panel. The main window loads the dashboard over HTTP and gets no IPC.",
+  "windows": ["quickadd"],
+  "permissions": ["core:default"]
+}

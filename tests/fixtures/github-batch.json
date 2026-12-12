@@ -1,0 +1,262 @@
+{
+  "data": {
+    "r0": {
+      "p101": {
+        "url": "https://github.com/acme/web/pull/101",
+        "title": "Add a gallery view",
+        "state": "OPEN",
+        "isDraft": false,
+        "mergedAt": null,
+        "closedAt": null,
+        "updatedAt": "2024-01-01T12:00:00Z",
+        "author": {
+          "login": "demo-author"
+        },
+        "reviewThreads": {
+          "totalCount": 0,
+          "nodes": []
+        }
+      },
+      "p102": {
+        "url": "https://github.com/acme/web/pull/102",
+        "title": "Adjust photo spacing",
+        "state": "OPEN",
+        "isDraft": false,
+        "mergedAt": null,
+        "closedAt": null,
+        "updatedAt": "2024-01-02T12:00:00Z",
+        "author": {
+          "login": "demo-writer"
+        },
+        "reviewThreads": {
+          "totalCount": 1,
+          "nodes": [
+            {
+              "isResolved": true,
+              "comments": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "demo-editor"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "p103": {
+        "url": "https://github.com/acme/web/pull/103",
+        "title": "Preview color themes",
+        "state": "OPEN",
+        "isDraft": true,
+        "mergedAt": null,
+        "closedAt": null,
+        "updatedAt": "2024-01-03T12:00:00Z",
+        "author": {
+          "login": "demo-author"
+        },
+        "reviewThreads": {
+          "totalCount": 0,
+          "nodes": []
+        }
+      },
+      "p104": {
+        "url": "https://github.com/acme/web/pull/104",
+        "title": "Add keyboard shortcuts",
+        "state": "MERGED",
+        "isDraft": false,
+        "mergedAt": "2024-01-04T12:00:00Z",
+        "closedAt": "2024-01-04T12:00:00Z",
+        "updatedAt": "2024-01-04T12:00:00Z",
+        "author": {
+          "login": "demo-author"
+        },
+        "reviewThreads": {
+          "totalCount": 0,
+          "nodes": []
+        }
+      },
+      "p105": {
+        "url": "https://github.com/acme/web/pull/105",
+        "title": "Try a different navigation menu",
+        "state": "CLOSED",
+        "isDraft": false,
+        "mergedAt": null,
+        "closedAt": "2024-01-05T12:00:00Z",
+        "updatedAt": "2024-01-05T12:00:00Z",
+        "author": {
+          "login": "demo-writer"
+        },
+        "reviewThreads": {
+          "totalCount": 0,
+          "nodes": []
+        }
+      },
+      "p106": {
+        "url": "https://github.com/acme/web/pull/106",
+        "title": "Improve image descriptions",
+        "state": "OPEN",
+        "isDraft": false,
+        "mergedAt": null,
+        "closedAt": null,
+        "updatedAt": "2024-01-06T12:00:00Z",
+        "author": {
+          "login": "demo-guest"
+        },
+        "reviewThreads": {
+          "totalCount": 0,
+          "nodes": []
+        }
+      },
+      "p107": {
+        "url": "https://github.com/acme/web/pull/107",
+        "title": "Add a print layout",
+        "state": "OPEN",
+        "isDraft": false,
+        "mergedAt": null,
+        "closedAt": null,
+        "updatedAt": "2024-01-07T12:00:00Z",
+        "author": {
+          "login": "demo-reviewer"
+        },
+        "reviewThreads": {
+          "totalCount": 3,
+          "nodes": [
+            {
+              "isResolved": true,
+              "comments": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "demo-editor"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "isResolved": false,
+              "comments": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "coderabbitai"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "isResolved": true,
+              "comments": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "demo-editor"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "p404": null
+    },
+    "r1": {
+      "p201": {
+        "url": "https://github.com/acme/docs/pull/201",
+        "title": "Document gallery shortcuts",
+        "state": "OPEN",
+        "isDraft": false,
+        "mergedAt": null,
+        "closedAt": null,
+        "updatedAt": "2024-01-01T12:00:00Z",
+        "author": {
+          "login": "demo-author"
+        },
+        "reviewThreads": {
+          "totalCount": 5,
+          "nodes": [
+            {
+              "isResolved": false,
+              "comments": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "coderabbitai"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "isResolved": true,
+              "comments": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "demo-editor"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "isResolved": false,
+              "comments": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "coderabbitai"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "isResolved": true,
+              "comments": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "demo-editor"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "isResolved": false,
+              "comments": {
+                "nodes": [
+                  {
+                    "author": {
+                      "login": "coderabbitai"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    "rateLimit": {
+      "cost": 2,
+      "remaining": 4998
+    }
+  },
+  "errors": [
+    {
+      "type": "NOT_FOUND",
+      "path": [
+        "r0",
+        "p404"
+      ],
+      "message": "Could not resolve to a PullRequest with the number of 404."
+    }
+  ]
+}

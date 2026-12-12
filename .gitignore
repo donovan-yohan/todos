@@ -1,0 +1,16 @@
+node_modules/
+.DS_Store
+.env
+.env.*
+*.log
+/config.json
+/desktop.json
+/links.json
+*.db
+*.db-shm
+*.db-wal
+ai/build/
+notifier/build/
+build/
+target/
+desktop/src/quickadd.js
