@@ -1,6 +1,8 @@
-# Todos
+<h1><a href="docs/brand/todos.svg"><img src="docs/brand/todos.png" alt="todos" width="248"></a></h1>
 
-Todos is a local task board with a browser dashboard and a command line. Both use the same SQLite database. You can organize tasks by project, set reminders, and see what needs attention without signing in to a service.
+**todos** is a local task board for your browser and terminal. The dashboard and CLI share one SQLite database, so tasks you add at the command line appear on the board without a refresh. Organize tasks by project, set reminders, and check **Next up** to see what needs your attention. No account required.
+
+![Todos dashboard with tasks grouped by status and a ranked Next up list](docs/dashboard.png)
 
 ## Get started
 
