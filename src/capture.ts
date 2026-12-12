@@ -1,5 +1,6 @@
 // Request handlers shared by server.ts and tests: validation for creating todos, plus AI-assisted /api/parse and /api/capture.
 import type { Database } from "bun:sqlite";
+import type { DependencyChanges } from "./dependencies.ts";
 import { mergeParse, parseWithAI, type AiParse, type Merged } from "./ai.ts";
 import { fromCategory } from "./projects.ts";
 import { parseQuickAdd } from "./quickadd.ts";
@@ -9,6 +10,7 @@ import { parseDuration, parseWhenIso } from "./when.ts";
 
 export type AiFn = (text: string) => Promise<AiParse | null>;
 export type TodoBody = {
+  dependencies?: DependencyChanges;
   title?: string; notes?: string; due_at?: string | null; remind_at?: string | null;
   /** Project slug or name. `category` is the deprecated form: feature and review become tags. */
   project?: string; category?: string; tags?: string[] | string; link?: string | null; links?: string[]; every?: string | null;
@@ -39,6 +41,7 @@ export function createTodo(db: Database, body: TodoBody) {
     tags: normalizeTags([...normalizeTags(body.tags ?? []), ...(legacy.tag ? [legacy.tag] : [])]),
     link: body.link ?? null,
     links: body.links,
+    dependencies: body.dependencies,
     column: body.column || undefined,
   });
 }

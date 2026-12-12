@@ -1,11 +1,11 @@
 import type { Todo } from "./db.ts";
 
 type FilterTodo = Pick<Todo, "id" | "title" | "notes" | "project" | "tags" | "status" | "due_at" | "created_at" | "column_id">
-  & Partial<Pick<Todo, "agent_status" | "status_reason" | "waiting_on" | "stale">>
+  & Partial<Pick<Todo, "agent_status" | "status_reason" | "waiting_on" | "stale" | "is_blocked">>
   & { sessions: readonly unknown[] };
 type FilterEvent = { todo_id: string; kind: string; read_at: string | null };
 export type View = { quick: string; projects: string[]; tags: string[] };
-export const QUICK_KEYS = ["all", "attention", "due", "agents", "waiting", "quiet", "recent"] as const;
+export const QUICK_KEYS = ["all", "attention", "due", "agents", "waiting", "blocked", "quiet", "recent"] as const;
 export type QuickKey = typeof QUICK_KEYS[number];
 export const ACTIVITY_LIMIT = 80;
 
@@ -22,6 +22,7 @@ export function filterBoard<T extends FilterTodo, E extends FilterEvent>(
       || t.agent_status === "blocked" || t.agent_status === "needs_review" || reminders.has(t.id),
     due: (t) => Date.parse(t.due_at ?? "") < now + 48 * 3_600_000,
     agents: (t) => t.sessions.length > 0,
+    blocked: (t) => !!t.is_blocked,
     waiting: (t) => t.agent_status === "waiting_on_reply" || waiting.has(t.column_id ?? ""),
     quiet: (t) => !!t.stale,
     recent: (t) => now - Date.parse(t.created_at) < 72 * 3_600_000,

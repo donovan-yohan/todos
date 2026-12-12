@@ -3,7 +3,7 @@ import { AGENTS, detectAgent } from "../src/agents/index.ts";
 import { getTerminal } from "../src/terminal/index.ts";
 import { getConfig } from "../src/config.ts";
 import { loadConfig } from "../src/config-file.ts";
-import { openDb } from "../src/db.ts";
+import { openDb, type Todo } from "../src/db.ts";
 import { buildDigest, digestText } from "../src/digest.ts";
 import { listEvents } from "../src/events.ts";
 import { ACTIVITY_LIMIT, filterBoard, QUICK_KEYS } from "../src/filters.ts";
@@ -38,13 +38,17 @@ Agents: ${AGENTS.join(", ")}
   todos digest [--json]
   todos next [offset] [filters] [--json]   (skip offset matching cards in Next up; default 0)
   todos activity [filters] [--json]   (show matching notifications without marking them read)
-  filters: [--project P]... [--tag T]... [--view V] [--search TEXT]
+  filters: [--project P]... [--tag T]... [--view V] [--search TEXT] [dependency filters]
   V: ${QUICK_KEYS.join(", ")}
   todos prs [--json]   (every PR open todos reference: state, unresolved, whose move, todo ids)
   todos mcp   (stdio MCP server)
   todos edit <id> [--title T] [--project P] [--tag T]... [--untag T]... [--due WHEN] [--remind WHEN] [--every DURATION|off] [--link URL]... [--unlink URL]... [--note "..."] [--auto-close pr|off]
   todos snooze <id> WHEN
-  todos ls [--json] [--project P] [--tag T] [--all]   (hides done and dismissed unless --all)
+  todos ls [--json] [--project P] [--tag T] [dependency filters] [--all]   (hides done and dismissed unless --all)
+  add, start, edit: [--blocked-by ID]... [--blocks ID]...   (one link shows on both todos)
+  edit: [--remove-blocked-by ID]... [--remove-blocks ID]...
+  dependency filters: [--blocked | --unblocked] [--blocked-by ID] [--blocks ID]
+      (blocked requires an unfinished prerequisite; ID filters match direct links even after completion)
   todos projects [--all]   (slug, name, color, open todos; --all shows archived)
   todos project add <slug> [--name N] [--color #rrggbb]   (color defaults to the next unused neon)
   todos project edit <slug> [--name N] [--color #rrggbb] [--archive|--unarchive]
@@ -119,6 +123,20 @@ function links(raw: string[], base: string[] = [], remove: string[] = []): strin
   });
 }
 
+function dependencyFlags(args: string[]) {
+  return { blocked_by: takeAll(args, "--blocked-by"), blocks: takeAll(args, "--blocks") };
+}
+
+function dependencyFilter(args: string[]) {
+  const blocked = takeBool(args, "--blocked"), unblocked = takeBool(args, "--unblocked");
+  if (blocked && unblocked) fail("Choose --blocked or --unblocked");
+  const by = takeFlag(args, "--blocked-by"), target = takeFlag(args, "--blocks");
+  return (t: Todo) => (!blocked || t.is_blocked)
+    && (!unblocked || (!t.is_blocked && t.status !== "done" && t.status !== "dismissed"))
+    && (by === undefined || t.blocked_by.includes(by))
+    && (target === undefined || t.blocks.includes(target));
+}
+
 /** Flags shared by add, start, and edit. */
 function timing(args: string[]) {
   const tm = {
@@ -163,6 +181,7 @@ const db = openDb();
 if (!cmd) usage();
 
 if (cmd === "add") {
+  const dependencies = dependencyFlags(argv);
   const tm = timing(argv);
   const note = takeFlag(argv, "--note");
   const pf = projectFlags(argv);
@@ -174,7 +193,7 @@ if (cmd === "add") {
     guard(() => addTodo(db, {
       title, notes: note ?? null, due_at: tm.due ?? null, remind_at: tm.remind ?? null,
       remind_every_minutes: tm.every ?? null, links: links(tm.links),
-      source: "manual", status: "open", project: pf.project, tags, column,
+      source: "manual", status: "open", project: pf.project, tags, column, dependencies,
     })).id,
   );
 } else if (cmd === "move") {
@@ -193,10 +212,14 @@ if (cmd === "add") {
 } else if (cmd === "ls") {
   const json = takeBool(argv, "--json");
   const all = takeBool(argv, "--all");
+  const matchesDependencies = dependencyFilter(argv);
   const pf = projectFlags(argv);
   const tags = [takeFlag(argv, "--tag")?.trim().toLowerCase(), ...pf.tags].filter(Boolean) as string[];
-  const todos = listTodos(db).filter(
+  if (argv.length) usage();
+  const board = listTodos(db);
+  const todos = board.filter(
     (t) =>
+      matchesDependencies(t) &&
       (all || (t.status !== "done" && t.status !== "dismissed")) &&
       (!pf.project || t.project === pf.project) &&
       tags.every((g) => t.tags.includes(g)),
@@ -205,6 +228,8 @@ if (cmd === "add") {
   const cols = new Map(listColumns(db).map((c) => [c.id, c.name]));
   if (json) console.log(JSON.stringify(todos, null, 2));
   else {
+    const closed = new Set(board.filter((t) => t.status === "done" || t.status === "dismissed").map((t) => t.id));
+    const ids = (list: string[]) => list.map((id) => closed.has(id) ? `${id}(closed)` : id).join(",");
     for (const t of todos) {
       const due = t.due_at ? ` due=${t.due_at}` : "";
       const rem = t.remind_at && !t.reminded_at ? ` remind=${t.remind_at}` : "";
@@ -213,7 +238,9 @@ if (cmd === "add") {
       const st = t.agent_status ? ` ${t.agent_status}${t.waiting_on ? `=${t.waiting_on}` : ""}` : "";
       const refs = references([t.title, t.notes, t.handoff, t.status_reason, t.waiting_on, ...t.links], cfg).map((r) => ` ${r.href}`).join("");
       const prs = t.prs.map((p) => `  ${prSummary(p, cfg)}`).join("");
-      console.log(`${t.id}  [${cols.get(t.column_id ?? "") ?? t.status}]  (${t.project})  ${t.title}${tags}${st}${due}${rem}${sess}${t.stale ? " stale" : ""}${refs}${prs}`);
+      const by = t.blocked_by.length ? ` blocked-by=${ids(t.blocked_by)}` : "";
+      const blocks = t.blocks.length ? ` blocks=${ids(t.blocks)}` : "";
+      console.log(`${t.id}  [${cols.get(t.column_id ?? "") ?? t.status}]  (${t.project})  ${t.title}${tags}${st}${by}${blocks}${due}${rem}${sess}${t.stale ? " stale" : ""}${refs}${prs}`);
     }
   }
 } else if (cmd === "done" || cmd === "dismiss") {
@@ -235,8 +262,13 @@ if (cmd === "add") {
   const unlink = takeAll(argv, "--unlink");
   const note = takeFlag(argv, "--note");
   const autoClose = takeFlag(argv, "--auto-close");
+  const dependencies = {
+    ...dependencyFlags(argv),
+    remove_blocked_by: takeAll(argv, "--remove-blocked-by"),
+    remove_blocks: takeAll(argv, "--remove-blocks"),
+  };
   if (argv.length) usage();
-  const patch: Parameters<typeof patchTodo>[2] = {};
+  const patch: Parameters<typeof patchTodo>[2] = { dependencies };
   if (title !== undefined) patch.title = title.trim() || fail("Empty title");
   if (pf.project) patch.project = pf.project;
   if (add.length || remove.length) {
@@ -247,7 +279,7 @@ if (cmd === "add") {
   if (next) patch.links = next;
   if (note !== undefined) patch.notes = note;
   if (autoClose !== undefined) patch.auto_close = guard(() => parseAutoClose(autoClose));
-  console.log(patchTodo(db, id, patch)!.id);
+  console.log(guard(() => patchTodo(db, id, patch))!.id);
 } else if (cmd === "snooze") {
   const id = argv.shift();
   const raw = argv.join(" ");
@@ -270,6 +302,7 @@ if (cmd === "add") {
     console.log(id);
   }
 } else if (cmd === "start") {
+  const dependencies = dependencyFlags(argv);
   const pf = projectFlags(argv);
   const tags = [...takeAll(argv, "--tag"), ...pf.tags];
   const note = takeFlag(argv, "--note");
@@ -277,10 +310,10 @@ if (cmd === "add") {
   const sess = currentSession(argv);
   const title = argv.join(" ").trim();
   if (!title) usage();
-  const todo = addTodo(db, {
-    title, notes: note ?? null, status: "in_progress", source: "claude", project: pf.project, tags,
+  const todo = guard(() => addTodo(db, {
+    title, notes: note ?? null, status: "in_progress", source: "claude", project: pf.project, tags, dependencies,
     due_at: tm.due ?? null, remind_at: tm.remind ?? null, remind_every_minutes: tm.every ?? null, links: links(tm.links),
-  });
+  }));
   attachSession(db, todo.id, { ...sess, role: "orchestrator" });
   console.log(todo.id);
 } else if (cmd === "status") {
@@ -312,10 +345,11 @@ if (cmd === "add") {
   const quick = takeFlag(argv, "--view") ?? "all";
   if (!QUICK_KEYS.some((key) => key === quick)) fail(`Unknown view "${quick}". Use ${QUICK_KEYS.join(", ")}.`);
   const search = takeFlag(argv, "--search") ?? "";
+  const matchesDependencies = dependencyFilter(argv);
   const json = takeBool(argv, "--json");
   if (argv.length > (cmd === "next" ? 1 : 0)) usage();
   const columns = listColumns(db);
-  const board = filterBoard(listTodos(db), listEvents(db), columns, listProjects(db), { projects, tags, quick }, search);
+  const board = filterBoard(listTodos(db).filter(matchesDependencies), listEvents(db), columns, listProjects(db), { projects, tags, quick }, search);
   if (cmd !== "next") {
     const activity = board.events.slice(0, ACTIVITY_LIMIT);
     if (json) console.log(JSON.stringify(activity, null, 2));

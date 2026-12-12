@@ -32,7 +32,7 @@ todos next --project website
 
 Select Website in the left sidebar. **Next up** ranks the matching tasks. **Activity** shows their reminders, deadlines, and updates. Click either heading to toggle focus mode. The highest priority card stays at full opacity, the next three fade in steps, and the other cards shrink to their titles. Hover over a card to brighten it or select it to see the details.
 
-Next up checks overdue tasks first, then blocked work, reviews and pull requests that need you, unread reminders, tasks due today, work in progress, and the first three cards in each Todo column. Drag cards to change their order.
+Next up checks overdue tasks first, then agents asking for help, reviews and pull requests that need you, unread reminders, tasks due today, work in progress, and the first three eligible cards in each Todo column. Drag cards to change their order.
 
 ```sh
 todos next 1 --project website
@@ -44,7 +44,28 @@ todos notifications --view attention
 - The offset starts at zero. `next 1` skips the first match. With `--json`, a missing result returns `null`.
 - `activity` and its alias `notifications` list up to 80 events without marking them read. On the board, **Mark matches read** affects every matching event, including those beyond the first 80.
 - `next` and `activity` accept `--project`, `--tag`, `--search`, and `--view`. Repeat a project or tag to match any value in that group. Combining a project with a tag requires both. Each command starts with the whole board, independent of your browser filters.
-- The views are `all`, `attention`, `due`, `agents`, `waiting`, `quiet`, and `recent`.
+- The views are `all`, `attention`, `due`, `agents`, `waiting`, `blocked`, `quiet`, and `recent`.
+
+## Set the order of work
+
+Open a card and choose another task under **Blocked by** or **Blocks**. Both cards show the link. Click the linked title to open the other card or click × to remove the link. The **Blocked by tasks** view shows open tasks with unfinished prerequisites, even when the prerequisites belong to another project.
+
+```sh
+base=$(todos add "Merge the base PR")
+child=$(todos add "Merge the second PR" --blocked-by "$base")
+todos ls --blocks "$child"       # Show the prerequisites of the second PR
+todos ls --blocked-by "$base"    # Show what depends on the base PR
+todos ls --blocked
+todos next --unblocked
+todos edit "$child" --remove-blocked-by "$base"
+todos edit "$base" --blocks "$child"
+```
+
+- Repeat `--blocks` or `--blocked-by` on `add`, `start`, or `edit` for multiple links. Use `edit --remove-blocks` or `edit --remove-blocked-by` with the other ID to unlink. Todos rejects cycles.
+- `ls`, `next`, and `activity` accept all four dependency filters. ID filters match direct links. Use `ls --all` to include closed tasks. `ls --json` returns `blocks` and `blocked_by` as ID lists and `is_blocked` as a boolean.
+- Completing or dismissing a prerequisite keeps the link. Reopening it restores the block. Next up skips blocked tasks for routine suggestions but still shows deadlines, reminders, and requests for attention. `--unblocked` limits results to open tasks without unfinished prerequisites. Agent status and board columns stay independent.
+
+Existing boards get an empty dependency table on first use. URL links stay unchanged.
 
 ## Use the board
 

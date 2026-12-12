@@ -222,6 +222,8 @@ a.pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space
 a.pill:hover { background: var(--s3); color: var(--c); }
 .tag { padding: 0 .5rem; font-size: .7rem; border-radius: var(--r-pill); background: var(--s2); color: color-mix(in srgb, var(--c) 70%, transparent); }
 .sig-blocked { color: var(--neon-red); }
+.tag.blocked_by { color: #ffb870; }
+.tag.blocks { color: var(--muted); }
 .sig-waiting { color: #e8ff3a; }
 .sig-review { color: #22e8ff; }
 .meta.merged { color: var(--muted); }
@@ -294,6 +296,15 @@ body.focus .pane h2.ftoggle { color: var(--focus); }
 .fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .5rem; }
 .fields label, .linkbox { display: grid; gap: .2rem; font-size: .64rem; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); }
 .controls { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.fields [data-dependency] { min-width: 0; color: var(--ink); letter-spacing: normal; text-transform: none; }
+.fields [data-dependency]:disabled { color: var(--muted); }
+.dependencies:empty { display: none; }
+.dependency { display: flex; align-items: baseline; gap: .5rem; font-size: .78rem; color: var(--muted); }
+.dependency span { flex: none; }
+.dependency [data-related] { flex: 1; min-width: 0; text-align: left; color: var(--ink); overflow-wrap: anywhere; }
+.dependency [data-related]:hover { text-decoration: underline; }
+.dependency [data-remove] { padding: 0 .35rem; font-size: 1rem; }
+.dependency [data-remove]:hover { color: var(--neon-red); }
 .snooze { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; font-size: .72rem; color: var(--faint); }
 .grow { flex: 1; }
 .info:empty, .sessions:empty { display: none; }

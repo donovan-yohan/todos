@@ -242,6 +242,7 @@ const server = Bun.serve({
 
     if (req.method === "PATCH" && !action) {
       const body = await req.json() as {
+        dependencies?: TodoBody["dependencies"];
         title?: string; notes?: string | null; due_at?: string | null;
         remind_at?: string | null; status?: "open" | "in_progress" | "done" | "dismissed";
         project?: string; category?: string; tags?: string[] | string; link?: string | null; links?: string[]; every?: string | null;
@@ -266,6 +267,7 @@ const server = Bun.serve({
       if (projectRef !== undefined) patch.project = resolveProject(db, projectRef).id;
       if (body.link !== undefined) patch.link = body.link;
       if (body.links !== undefined) patch.links = body.links;
+      if (body.dependencies !== undefined) patch.dependencies = body.dependencies;
       if (body.tags !== undefined) patch.tags = normalizeTags(body.tags);
       if (legacy.tag) patch.tags = normalizeTags([...(patch.tags ?? getTodo(db, id)?.tags ?? []), legacy.tag]);
       if (body.title !== undefined) patch.title = body.title;

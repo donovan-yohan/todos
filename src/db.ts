@@ -30,6 +30,10 @@ export type Todo = {
   /** First of links, kept for compatibility. */
   link: string | null;
   links: string[];
+  /** Direct task links survive closure. Only unfinished prerequisites block an open task. */
+  blocked_by: string[];
+  blocks: string[];
+  is_blocked: boolean;
   remind_every_minutes: number | null;
   due_notified_at: string | null;
   agent_status: AgentStatus | null;
@@ -110,6 +114,7 @@ export function openDb() {
   const db = new Database(path, { create: true });
   db.exec("PRAGMA journal_mode=WAL;");
   db.exec("PRAGMA busy_timeout=5000;");
+  db.exec("PRAGMA foreign_keys=ON;");
   db.exec(`
     CREATE TABLE IF NOT EXISTS todos (
       id TEXT PRIMARY KEY,
@@ -125,6 +130,13 @@ export function openDb() {
     );
     CREATE UNIQUE INDEX IF NOT EXISTS todos_claude_session_id_uq
       ON todos(claude_session_id) WHERE claude_session_id IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS todo_dependencies (
+      blocker TEXT NOT NULL REFERENCES todos(id) ON DELETE CASCADE,
+      blocked TEXT NOT NULL REFERENCES todos(id) ON DELETE CASCADE,
+      PRIMARY KEY (blocker, blocked),
+      CHECK (blocker <> blocked)
+    );
+    CREATE INDEX IF NOT EXISTS todo_dependencies_blocked ON todo_dependencies(blocked);
   `);
   // Legacy todos.claude_session_id/cwd/... columns stay but are no longer read or written.
   // An earlier draft of todo_sessions keyed rows by claude_session_id; rebuild it (rows are copied, todos untouched).

@@ -31,13 +31,86 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-describe("Next up", () => {
-  function run(...args: string[]) {
-    return Bun.spawnSync([process.execPath, join(import.meta.dir, "../bin/todos.ts"), ...args], {
-      env: { ...process.env, TODOS_HOME: dir, PORT: "4747" },
-    });
+function run(...args: string[]) {
+  return Bun.spawnSync([process.execPath, join(import.meta.dir, "../bin/todos.ts"), ...args], {
+    env: { ...process.env, TODOS_HOME: dir, PORT: "4747" },
+  });
+}
+
+describe("Task dependencies", () => {
+  function cli(...args: string[]) {
+    const result = run(...args);
+    expect(result.exitCode).toBe(0);
+    return result.stdout.toString().trim();
   }
 
+  test("an existing board starts without dependencies and keeps its URL links", () => {
+    const old = addTodo(db, { title: "Existing", link: "https://example.com/" });
+    db.exec("DROP TABLE todo_dependencies");
+    db.close();
+    db = openDb();
+    expect(getTodo(db, old.id)).toEqual(old);
+    const next = addTodo(db, { title: "Next", dependencies: { blocked_by: [old.id] } });
+    expect(getTodo(db, old.id)).toMatchObject({ links: old.links, blocks: [next.id] });
+  });
+
+  test("one link works in both directions across projects, including edits and filters", () => {
+    const base = cli("add", "Base", "--project", "on-call");
+    const top = cli("add", "Top", "--tag", "ship");
+    const mid = cli("start", "Middle", "--agent", "codex", "--session", "s1", "--blocked-by", base, "--blocks", top);
+    cli("edit", top, "--blocked-by", mid, "--link", "https://example.com/");
+    expect(getTodo(db, mid)).toMatchObject({ blocked_by: [base], blocks: [top], is_blocked: true, work_status: "in_progress" });
+    expect(JSON.parse(cli("ls", "--blocked", "--tag", "ship", "--json"))).toEqual([
+      expect.objectContaining({ id: top, blocked_by: [mid], is_blocked: true, links: ["https://example.com/"] }),
+    ]);
+    expect(cli("ls", "--blocks", mid)).toContain(`Base blocks=${mid}`);
+    expect(cli("ls", "--blocked-by", base, "--project", "general")).toContain("Middle");
+    expect(cli("ls", "--unblocked")).toBe(cli("ls", "--project", "on-call"));
+    expect(cli("activity", "--blocked-by", base)).toContain("Middle");
+    expect(cli("next", "--blocks", mid)).toContain(base);
+    expect(cli("next", "--project", "general", "--json")).toBe("null");
+    expect(run("ls", "--blocked", "--unblocked").exitCode).toBe(1);
+    cli("edit", base, "--remove-blocks", mid);
+    cli("edit", top, "--remove-blocked-by", mid);
+    expect(getTodo(db, mid)).toMatchObject({ blocked_by: [], blocks: [], is_blocked: false });
+    expect(cli("ls", "--blocked")).toBe("");
+  });
+
+  test("all prerequisites must close, and reopening restores the block without moving the task", () => {
+    const a = cli("add", "A"), b = cli("add", "B");
+    const c = cli("add", "C", "--blocked-by", a, "--blocked-by", b);
+    const before = getTodo(db, c)!;
+    markDone(db, a);
+    expect(getTodo(db, c)!.is_blocked).toBe(true);
+    moveTodo(db, b, "canceled");
+    expect(getTodo(db, c)).toEqual({ ...before, is_blocked: false });
+    expect(cli("ls", "--all", "--blocks", c).split("\n")).toHaveLength(2);
+    expect(cli("next")).toContain(c);
+    moveTodo(db, a, "todo");
+    // Moving A into Todo renumbers every position in that column.
+    expect(getTodo(db, c)).toMatchObject({ is_blocked: true, column_id: before.column_id, updated_at: before.updated_at });
+    expect(cli("next")).toContain(a);
+    addEvent(db, { todo_id: c, kind: "reminder", title: "C" });
+    expect(cli("next", "--view", "blocked")).toContain("C · reminder");
+    patchTodo(db, c, { due_at: new Date(Date.now() - 60000).toISOString() });
+    expect(cli("next")).toContain("C · overdue");
+    setAgentStatus(db, c, "blocked", { reason: "Check this" });
+    markDone(db, a);
+    expect(getTodo(db, c)).toMatchObject({ is_blocked: false, agent_status: "blocked", status_reason: "Check this" });
+  });
+
+  test("rejects missing tasks, self-links and indirect cycles without partial writes", () => {
+    const a = cli("add", "A"), b = cli("add", "B", "--blocked-by", a), c = cli("add", "C", "--blocked-by", b);
+    const before = listTodos(db);
+    expect(run("add", "Bad", "--blocked-by", a, "--blocked-by", "missing").stderr.toString()).toContain("No todo");
+    expect(run("edit", a, "--blocks", a).stderr.toString()).toContain("itself");
+    expect(run("edit", a, "--title", "Changed", "--blocked-by", c).stderr.toString()).toContain("cycle");
+    expect(run("edit", b, "--remove-blocked-by", a, "--blocks", "missing").exitCode).toBe(1);
+    expect(listTodos(db)).toEqual(before);
+  });
+});
+
+describe("Next up", () => {
   function cli(...args: string[]) {
     const proc = run("next", ...args);
     expect(proc.exitCode).toBe(0);

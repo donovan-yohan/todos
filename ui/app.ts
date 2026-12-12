@@ -1,4 +1,5 @@
 import { DEFAULT_LINK_CONFIG, type LinkConfig, normalizeConfig } from "../src/config.ts";
+import type { Dependencies } from "../src/dependencies.ts";
 import { ACTIVITY_LIMIT, filterBoard, type QuickKey, type View } from "../src/filters.ts";
 import { describeUrl, linkify, openUrl, references } from "../src/links.ts";
 import { byBoardPosition, myPr, rankNext, waitedSince, type NextReason } from "../src/next.ts";
@@ -15,7 +16,7 @@ type Session = {
 };
 type AgentInfo = { id: string; label: string; icon: string };
 type TerminalInfo = { id: string; label: string; available: boolean; missing: string };
-type Todo = {
+type Todo = Dependencies & {
   id: string; title: string; notes: string | null; status: Status;
   due_at: string | null; remind_at: string | null; reminded_at: string | null;
   created_at: string; updated_at: string; completed_at: string | null; last_activity_at: string | null;
@@ -415,6 +416,7 @@ const QUICK: { key: QuickKey; label: string; ico: string }[] = [
   { key: "due", label: "Due soon", ico: "◷" },
   { key: "agents", label: "With agents", ico: "⌘" },
   { key: "waiting", label: "Waiting on others", ico: "…" },
+  { key: "blocked", label: "Blocked by tasks", ico: "⊘" },
   { key: "quiet", label: "Gone quiet", ico: "◌" },
   { key: "recent", label: "Added recently", ico: "+" },
 ];
@@ -549,12 +551,25 @@ function cardNode(t: Todo) {
   const desc = el.querySelector(".desc")!;
   const notes = live(t) ? (t.handoff || (t.notes ?? "").split("\n").filter((l) => l.trim()).slice(0, 2).join(" ")).trim() : "";
   if (desc.textContent !== notes) desc.innerHTML = cardText(esc(notes));
-  const foot = (t.project !== "general" ? `<span class="pchip">${cardText(esc(projectName(t.project)))}</span>` : "") + footLinks(t)
+  const foot = (t.project !== "general" ? `<span class="pchip">${cardText(esc(projectName(t.project)))}</span>` : "") + dependencyBadges(t) + footLinks(t)
     + t.tags.map((g) => `<span class="tag" style="--c:${tagColor(g)}">${cardText(`#${esc(g)}`)}</span>`).join("")
     + agentIcons(t);
   const footEl = el.querySelector<HTMLElement>(".foot")!;
   if (footEl.dataset.v !== `${cfgRev}:${foot}`) { footEl.dataset.v = `${cfgRev}:${foot}`; footEl.innerHTML = foot; }
   return el;
+}
+
+const directions = { blocked_by: "Blocked by", blocks: "Blocks" };
+const relations = Object.keys(directions) as (keyof typeof directions)[];
+
+function dependencyBadges(t: Todo) {
+  if (!live(t)) return "";
+  return relations.map((key) => {
+    const tasks = t[key].map(todoById).filter((task): task is Todo => !!task && live(task));
+    if (!tasks.length) return "";
+    const names = tasks.map((task) => task.title).join("\n");
+    return `<span class="tag ${key}" title="${esc(names)}">${cardText(`${directions[key]} ${tasks.length}`)}</span>`;
+  }).join("");
 }
 
 /** Link pills; a PR pill carries its status cluster, and more than two PRs collapse to the first plus +n. */
@@ -1578,6 +1593,8 @@ function buildPanel(id: string) {
       <label class="linkbox">Links, one per line<textarea data-f="links" rows="2" placeholder="https://…" spellcheck="false"></textarea></label>
       <div class="fields">${field("Tags", "tags", "a, b")}${field("Due", "due_at", "fri 5pm")}${field("Remind", "remind_at", "3h")}${field("Repeat", "every", "3h")}</div>
       <div class="controls"><label class="projbox">Project<select data-project aria-label="Project"></select></label></div>
+      <div class="fields">${relations.map((key) => `<label>${directions[key]}<select data-dependency="${key}" aria-label="${directions[key]}"></select></label>`).join("")}</div>
+      <div class="dependencies"></div>
       <div class="controls">
         <span class="snooze">snooze${[["1h", "1h"], ["3h", "3h"], ["Tomorrow", "tomorrow 9am"]].map(([l, v]) => `<button type="button" class="opt" data-snooze="${v}">${l}</button>`).join("")}</span>
         <span class="grow"></span><button type="button" class="opt" data-act="clear" hidden>Clear status</button>
@@ -1591,6 +1608,8 @@ function buildPanel(id: string) {
     if (target.closest("a")) return;
     const d = target.closest<HTMLElement>("button")?.dataset;
     if (!d) return;
+    if (d.related) return openTicket(d.related);
+    if (d.remove && d.direction) return void patchTodo(id, { dependencies: { [`remove_${d.direction}`]: [d.remove] } }).catch(fail);
     if (d.snooze) return void post(`/api/todos/${id}/snooze`, { for: d.snooze }).then(() => flash(`Snoozed ${d.snooze}`), fail);
     if (d.session) return void openSession(id, Number(d.session));
     if (d.act === "clear") return void patchTodo(id, { agent_status: null }).catch(fail);
@@ -1603,6 +1622,11 @@ function buildPanel(id: string) {
   p.addEventListener("change", (e) => {
     const el = e.target as HTMLInputElement;
     if (el.dataset.f && el.dataset.dirty) return void saveField(id, el);
+    if (el.dataset.dependency && el.value) {
+      const other = el.value;
+      el.value = "";
+      return void patchTodo(id, { dependencies: { [el.dataset.dependency]: [other] } }).catch(fail);
+    }
     if (el.matches("[data-project]")) return void chooseProject(id, el as unknown as HTMLSelectElement);
     if (el.matches("[data-col]")) {
       const t = todoById(id);
@@ -1610,6 +1634,29 @@ function buildPanel(id: string) {
     }
   });
   return p;
+}
+
+function updateDependencies(p: HTMLElement, t: Todo) {
+  const linked = new Set([t.id, ...t.blocks, ...t.blocked_by]);
+  const choices = todos.filter((x) => live(x) && !linked.has(x.id))
+    .sort((a, b) => Number(b.project === t.project) - Number(a.project === t.project) || a.title.localeCompare(b.title));
+  const options = `<option value="">${choices.length ? "Add task…" : "No other tasks"}</option>`
+    + choices.map((x) => `<option value="${esc(x.id)}">${esc(x.title)} · ${esc(projectName(x.project))} · ${esc(x.id)}</option>`).join("");
+  for (const select of p.querySelectorAll<HTMLSelectElement>("[data-dependency]")) {
+    if (select.dataset.v !== options) { select.dataset.v = options; select.innerHTML = options; }
+    select.disabled = !choices.length;
+  }
+  const list = p.querySelector<HTMLElement>(".dependencies")!;
+  const html = relations.flatMap((key) => t[key].map((id) => {
+    const other = todoById(id);
+    if (!other) return "";
+    const title = esc(other.title), label = directions[key];
+    return `<div class="dependency"><span>${label}</span>`
+      + `<button type="button" data-related="${esc(id)}" title="${esc(projectName(other.project))} · ${esc(id)}">${title}</button>`
+      + (live(other) ? "" : `<span>${other.status}</span>`)
+      + `<button type="button" data-direction="${key}" data-remove="${esc(id)}" aria-label="Remove ${label} link to ${title}" title="Remove link">×</button></div>`;
+  })).join("");
+  if (list.dataset.v !== html) { list.dataset.v = html; list.innerHTML = html; }
 }
 
 function updatePanel(p: HTMLElement, t: Todo, force: boolean) {
@@ -1633,6 +1680,7 @@ function updatePanel(p: HTMLElement, t: Todo, force: boolean) {
   if (psel.dataset.v !== popts) { psel.dataset.v = popts; psel.innerHTML = popts; }
   psel.value = t.project;
   psel.className = `p-${t.project}`;
+  updateDependencies(p, t);
   const m = metaFor(t), meta = p.querySelector<HTMLElement>(".details-in > .meta")!;
   meta.className = `meta ${m?.cls ?? ""}`;
   if (meta.innerHTML !== (m?.html ?? "")) meta.innerHTML = m?.html ?? "";

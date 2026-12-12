@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { detectAgent } from "./agents/index.ts";
 import { STATUS_OF, type WorkStatus, columnForStatus, firstOfType, listColumns, resolveColumn, topPosition } from "./columns.ts";
 import { getConfig } from "./config.ts";
+import { changeDependencies, readDependencies, type Dependencies, type DependencyChanges } from "./dependencies.ts";
 import { addEvent, type EventKind } from "./events.ts";
 import { todoPrRefs, todoTurn } from "./pr.ts";
 import { GENERAL, resolveProject } from "./projects.ts";
@@ -16,7 +17,7 @@ const COLS = `id, title, notes, status, due_at, remind_at, reminded_at, source,
   link, links, remind_every_minutes, due_notified_at, agent_status, status_reason, status_by, status_at,
   waiting_on, handoff, handoff_at, pr_state, pr_checked_at, auto_close, pr_turn, column_id, position`;
 
-type Row = Omit<Todo, "tags" | "links" | "sessions" | "stale" | "work_status" | "prs" | "live_session"> & { tags: string; links: string };
+type Row = Omit<Todo, keyof Dependencies | "tags" | "links" | "sessions" | "stale" | "work_status" | "prs" | "live_session"> & { tags: string; links: string };
 
 // The pane columns keep their original rex_* names; the app sees them as pane_id and pane_group.
 const SESSION_COLS = `rowid AS id, todo_id, agent, session_id, cwd, transcript_path, rex_block_id AS pane_id,
@@ -36,6 +37,7 @@ export function isStale(
 }
 
 function hydrateAll(db: Database, rows: Row[]): Todo[] {
+  if (!rows.length) return [];
   // Orchestrators first, then most recently seen: sessions[0] is what Open acts on.
   const sessions = db.query(
     `SELECT ${SESSION_COLS} FROM todo_sessions ORDER BY role = 'orchestrator' DESC, last_seen_at DESC`,
@@ -44,11 +46,13 @@ function hydrateAll(db: Database, rows: Row[]): Todo[] {
   const types = new Map(listColumns(db).map((c) => [c.id, c.type]));
   const prs = new Map(listPrStatuses(db).map((p) => [p.key, p]));
   const cfg = getConfig().links;
+  const dependencies = readDependencies(db);
   return rows.map((r) => {
     const links = JSON.parse(r.links || "[]") as string[];
     const own = sessions.filter((x) => x.todo_id === r.id);
     return {
       ...r,
+      ...dependencies(r.id),
       work_status: (r.column_id && types.get(r.column_id)) || null,
       tags: normalizeTags(JSON.parse(r.tags || "[]")),
       links,
@@ -223,6 +227,7 @@ export type AddInput = {
   tags?: string[];
   link?: string | null;
   links?: string[];
+  dependencies?: DependencyChanges;
   remind_every_minutes?: number | null;
   /** Column id, name, or work status. Its type sets the status. */
   column?: string;
@@ -249,6 +254,10 @@ export function parseLinks(input: (string | null | undefined)[]): string[] {
 }
 
 export function addTodo(db: Database, input: AddInput): Todo {
+  return db.transaction(() => insertTodo(db, input))();
+}
+
+function insertTodo(db: Database, input: AddInput): Todo {
   const id = newId();
   const ts = nowIso();
   const col = input.column ? resolveColumn(db, input.column) : columnForStatus(db, input.status ?? "open");
@@ -266,6 +275,7 @@ export function addTodo(db: Database, input: AddInput): Todo {
     resolveProject(db, input.project ?? GENERAL).id, JSON.stringify(normalizeTags(input.tags ?? [])),
     links[0] ?? null, JSON.stringify(links), input.remind_every_minutes ?? null, col.id, topPosition(db, col.id),
   );
+  if (input.dependencies !== undefined) changeDependencies(db, id, input.dependencies);
   if (input.source === "claude") addEvent(db, { todo_id: id, kind: "started", title: input.title });
   return getTodo(db, id)!;
 }
@@ -285,6 +295,7 @@ export function moveTodo(db: Database, id: string, ref: string, index = 0): Todo
 }
 
 export type PatchInput = Partial<{
+  dependencies: DependencyChanges;
   title: string; notes: string | null; status: TodoStatus;
   due_at: string | null; remind_at: string | null; reminded_at: string | null;
   completed_at: string | null; last_activity_at: string | null;
@@ -316,6 +327,10 @@ export function parseAutoClose(input: unknown): "pr" | null {
 const text = (v: string | null | undefined) => v?.trim() || null;
 
 export function patchTodo(db: Database, id: string, patch: PatchInput): Todo | null {
+  return db.transaction(() => updateTodo(db, id, patch))();
+}
+
+function updateTodo(db: Database, id: string, patch: PatchInput): Todo | null {
   const existing = getTodo(db, id);
   if (!existing) return null;
   const next = { ...existing, ...patch, updated_at: nowIso() };
@@ -353,6 +368,7 @@ export function patchTodo(db: Database, id: string, patch: PatchInput): Todo | n
     next.agent_status, next.status_reason, next.status_by, next.status_at, next.waiting_on,
     next.handoff, next.handoff_at, next.pr_state, next.pr_checked_at, next.auto_close, next.column_id, next.position, id,
   );
+  if (patch.dependencies !== undefined) changeDependencies(db, id, patch.dependencies);
   logChanges(db, existing, next);
   return getTodo(db, id);
 }

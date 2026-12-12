@@ -2,7 +2,7 @@ import type { Todo } from "./db.ts";
 import { todoTurn } from "./pr.ts";
 
 type RankedTodo = Pick<Todo, "id" | "status" | "column_id" | "position" | "created_at" | "updated_at" | "last_activity_at" | "due_at">
-  & Partial<Pick<Todo, "agent_status" | "status_at" | "prs">>;
+  & Partial<Pick<Todo, "agent_status" | "status_at" | "prs" | "is_blocked">>;
 
 export type NextReason = "overdue" | "blocked" | "needs review" | "your move" | "reminder" | "due today" | "in progress" | "up next";
 
@@ -50,12 +50,14 @@ export function rankNext<T extends RankedTodo>(
     if (t) add(t, "reminder");
   }
   for (const t of pool.filter((t) => ms(t.due_at) < endOfDay).sort(byDue)) add(t, "due today");
+  // Keep deadlines and explicit requests for attention visible even when a prerequisite is open.
+  const ready = pool.filter((t) => !t.is_blocked);
   const inProgress = new Set(columns.filter((c) => c.type === "in_progress").map((c) => c.id));
-  for (const t of pool.filter((t) => t.column_id && inProgress.has(t.column_id)).sort((a, b) => activity(b) - activity(a))) {
+  for (const t of ready.filter((t) => t.column_id && inProgress.has(t.column_id)).sort((a, b) => activity(b) - activity(a))) {
     add(t, "in progress");
   }
   for (const column of columns.filter((c) => c.type === "todo")) {
-    for (const t of pool.filter((t) => t.column_id === column.id).sort(byBoardPosition).slice(0, 3)) add(t, "up next");
+    for (const t of ready.filter((t) => t.column_id === column.id).sort(byBoardPosition).slice(0, 3)) add(t, "up next");
   }
   return [...out.values()];
 }
