@@ -26,6 +26,8 @@ This example links `ABC-12` to Linear and `PR 123` to the default GitHub reposit
 
 ## Track GitHub pull requests
 
+For a PR stack, put each PR on its own task. Run `todos edit "$child" --blocked-by "$base"` with the two task IDs. Use `todos ls --blocks "$child"` to list its prerequisites. [Task dependencies](../README.md#set-the-order-of-work) follow the task's status. A merged PR clears a block when its task closes, either manually or through auto-close.
+
 If the server can find an authenticated GitHub CLI, it reads pull requests referenced in open tasks and checks GitHub notifications for updates. It uses the existing `gh` login. It does not post comments, submit reviews, or mark GitHub notifications read. To use this integration, run `gh auth login` and start the server. Use `todos prs` to see the tracked pull requests.
 
 Paste a pull request URL into a task. For a pull request you authored, a draft or an unresolved review thread moves the card to Todo. An open pull request with no unresolved threads moves it to Waiting. If you link several of your open pull requests, any one that needs you takes priority. References in notes and pull requests by other authors do not move a card.
@@ -47,6 +49,8 @@ For an existing task, use `todos attach "$id"` instead of creating another card.
 Todos detects Claude Code and Codex through their session environment variables. You can also supply `--agent` and `--session` to `start` or `attach`. Supported agent IDs are `claude`, `codex`, `cursor`, `hermes`, and `pi`.
 
 Use `todos wait "$id" "Sam"` to record a pending reply. The follow-up reminder defaults to 9 am on the next weekday. Override it with `--remind "fri 2pm"`. Use `todos status "$id" clear` to clear a status. A live linked session can keep a card in In Progress until the session ends.
+
+Use `todos status "$id" blocked --reason "…"` when an agent needs your help. Clearing this status leaves task dependencies intact. `todos ls --blocked` lists tasks with open prerequisites. An agent's request for help alone does not put a task in that list.
 
 ### Open a session with Rex
 

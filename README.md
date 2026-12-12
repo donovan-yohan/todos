@@ -61,7 +61,7 @@ todos edit "$child" --remove-blocked-by "$base"
 todos edit "$base" --blocks "$child"
 ```
 
-- Repeat `--blocks` or `--blocked-by` on `add`, `start`, or `edit` for multiple links. Use `edit --remove-blocks` or `edit --remove-blocked-by` with the other ID to unlink. Todos rejects cycles.
+- Repeat `--blocks` or `--blocked-by` on `add`, `start`, or `edit` for multiple links. To unlink from either card, run `todos edit "$base" --remove-blocks "$child"` or `todos edit "$child" --remove-blocked-by "$base"`. The app rejects cycles.
 - `ls`, `next`, and `activity` accept all four dependency filters. ID filters match direct links. Use `ls --all` to include closed tasks. `ls --json` returns `blocks` and `blocked_by` as ID lists and `is_blocked` as a boolean.
 - Completing or dismissing a prerequisite keeps the link. Reopening it restores the block. Next up skips blocked tasks for routine suggestions but still shows deadlines, reminders, and requests for attention. `--unblocked` limits results to open tasks without unfinished prerequisites. Agent status and board columns stay independent.
 

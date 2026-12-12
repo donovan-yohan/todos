@@ -24,6 +24,7 @@ A temporary data directory isolates tasks. The server can still use an authentic
 
 - [server.ts](server.ts) serves the board and sends live updates. The [CLI](bin/todos.ts) and [MCP server](src/mcp.ts) share the [SQLite store](src/store.ts).
 - [ui/app.ts](ui/app.ts) renders the board. [src/filters.ts](src/filters.ts) and [src/next.ts](src/next.ts) define the filters and ranking for both the board and CLI.
+- [src/dependencies.ts](src/dependencies.ts) reads each dependency in both directions and rejects cycles. [tests/board.test.ts](tests/board.test.ts) covers dependency edits, filters, and ranking.
 - [src/quickadd.ts](src/quickadd.ts) reads capture tokens. [src/when.ts](src/when.ts) parses dates and durations.
 - To support another agent, implement [AgentSpec](src/agents/types.ts), register it in [src/agents/index.ts](src/agents/index.ts), and cover detection and resume commands in [tests/agents.test.ts](tests/agents.test.ts).
 

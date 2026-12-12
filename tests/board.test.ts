@@ -76,6 +76,16 @@ describe("Task dependencies", () => {
     expect(cli("ls", "--blocked")).toBe("");
   });
 
+  test("concurrent CLI edits keep every prerequisite", async () => {
+    const goal = addTodo(db, { title: "Release" });
+    const ids = Array.from({ length: 6 }, (_, i) => addTodo(db, { title: `Step ${i}` }).id);
+    const edits = ids.map((id) => Bun.spawn([
+      process.execPath, join(import.meta.dir, "../bin/todos.ts"), "edit", goal.id, "--blocked-by", id,
+    ], { env: { ...process.env, TODOS_HOME: dir }, stdout: "ignore", stderr: "inherit" }));
+    expect(await Promise.all(edits.map((p) => p.exited))).toEqual(ids.map(() => 0));
+    expect(getTodo(db, goal.id)!.blocked_by.sort()).toEqual(ids.sort());
+  });
+
   test("all prerequisites must close, and reopening restores the block without moving the task", () => {
     const a = cli("add", "A"), b = cli("add", "B");
     const c = cli("add", "C", "--blocked-by", a, "--blocked-by", b);

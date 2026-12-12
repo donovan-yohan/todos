@@ -254,7 +254,7 @@ export function parseLinks(input: (string | null | undefined)[]): string[] {
 }
 
 export function addTodo(db: Database, input: AddInput): Todo {
-  return db.transaction(() => insertTodo(db, input))();
+  return db.transaction(() => insertTodo(db, input)).immediate();
 }
 
 function insertTodo(db: Database, input: AddInput): Todo {
@@ -327,7 +327,8 @@ export function parseAutoClose(input: unknown): "pr" | null {
 const text = (v: string | null | undefined) => v?.trim() || null;
 
 export function patchTodo(db: Database, id: string, patch: PatchInput): Todo | null {
-  return db.transaction(() => updateTodo(db, id, patch))();
+  // Acquire the write lock before reading. A competing edit could otherwise invalidate the snapshot.
+  return db.transaction(() => updateTodo(db, id, patch)).immediate();
 }
 
 function updateTodo(db: Database, id: string, patch: PatchInput): Todo | null {
