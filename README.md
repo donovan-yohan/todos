@@ -34,7 +34,7 @@ todos next --project website
 
 Select Website in the left sidebar. **Next up** ranks the matching tasks. **Activity** shows their reminders, deadlines, and updates. Click either heading to toggle focus mode. The highest priority card stays at full opacity, the next three fade in steps, and the other cards shrink to their titles. Hover over a card to brighten it or select it to see the details.
 
-Next up checks overdue tasks first, then agents asking for help, reviews and pull requests that need you, unread reminders, tasks due today, work in progress, and the first three eligible cards in each Todo column. Drag cards to change their order.
+Next up puts actionable urgent tasks first. It then checks overdue tasks, agents asking for help, reviews and pull requests that need you, unread reminders, and tasks due today. For routine work, higher priority comes first. Ties keep the existing order by activity for In Progress and board position for Todo. Drag cards to change their order.
 
 ```sh
 todos next 1 --project website
@@ -47,6 +47,28 @@ todos notifications --view attention
 - `activity` and its alias `notifications` list up to 80 events without marking them read. On the board, **Mark matches read** affects every matching event, including those beyond the first 80.
 - `next` and `activity` accept `--project`, `--tag`, `--search`, and `--view`. Repeat a project or tag to match any value in that group. Combining a project with a tag requires both. Each command starts with the whole board, independent of your browser filters.
 - The views are `all`, `attention`, `due`, `agents`, `waiting`, `blocked`, `quiet`, and `recent`.
+
+## Set priorities
+
+New and existing tasks default to `medium`. Choose **Priority** in task details or type `Review homepage #review priority:urgent` in Quick Add. Use `low` to track work for later, `high` to raise routine work, and `urgent` for work that needs immediate action. Words like "ASAP" alone stay in the title.
+
+```sh
+id=$(todos add "Review homepage" --priority high)
+todos edit "$id" --priority urgent
+todos ls --priority urgent
+todos next --min-priority medium --unblocked
+todos activity --min-priority high
+```
+
+- `add`, `start`, and `edit` set the saved priority. `ls`, `next`, and `activity` accept an exact priority or a minimum. Select one or more priorities in the sidebar or use **Hide Low**.
+- An open prerequisite inherits the highest priority of the open tasks that depend on it, even across projects and through a chain. Closing or unlinking a task removes its influence. Filters and ranking use `effective_priority`. The saved `priority` stays unchanged. Use `ls --json` or `next --json` to see both.
+- Priority alone never moves a card or makes waiting or backlog work actionable. Urgent tasks bypass the usual limit of three suggestions per Todo column. A blocked task can still appear for a deadline, reminder or request for attention.
+
+To rename levels, put `priorityLabels` in [config.json](#local-data-and-integrations) and restart the server. The four CLI values, their order and the default stay fixed.
+
+```json
+{ "priorityLabels": { "urgent": "ASAP", "high": "Important", "medium": "Normal", "low": "Tracking" } }
+```
 
 ## Set the order of work
 

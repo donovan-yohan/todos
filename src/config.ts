@@ -1,4 +1,5 @@
-/** Link patterns. Pure, so the UI bundles it too. File loading is in config-file.ts. */
+/** Shared with the UI. File loading is in config-file.ts. */
+import { priorityLabels, type Priority } from "./priority.ts";
 
 export type LinkConfig = {
   linearWorkspace: string;
@@ -25,7 +26,7 @@ export const DEFAULT_LINK_CONFIG: LinkConfig = {
 };
 
 /** `categories` is legacy: projects replaced it, and the first open after the upgrade seeds a project from each entry. */
-export type Config = { links: LinkConfig; categories: string[] };
+export type Config = { links: LinkConfig; categories: string[]; priorityLabels: Record<Priority, string> };
 
 export function mergeLinkConfig(raw: unknown): LinkConfig {
   const c = { ...DEFAULT_LINK_CONFIG, openIn: { ...DEFAULT_LINK_CONFIG.openIn } };
@@ -53,7 +54,7 @@ export function normalizeCategories(raw: unknown): string[] {
 
 export function normalizeConfig(raw: unknown): Config {
   const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-  return { links: mergeLinkConfig(r.links), categories: normalizeCategories(r.categories) };
+  return { links: mergeLinkConfig(r.links), categories: normalizeCategories(r.categories), priorityLabels: priorityLabels(r.priorityLabels) };
 }
 
 let current: Config = normalizeConfig({});

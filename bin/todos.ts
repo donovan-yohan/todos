@@ -11,6 +11,7 @@ import { WORK_STATUSES, listColumns } from "../src/columns.ts";
 import { myPr, rankNext } from "../src/next.ts";
 import { addProject, deleteProject, fromCategory, listProjects, resolveProject, updateProject } from "../src/projects.ts";
 import { normalizeTags } from "../src/tags.ts";
+import { PRIORITIES, parsePriority, comparePriority } from "../src/priority.ts";
 import { references } from "../src/links.ts";
 import { prLabel, prSummary } from "../src/pr.ts";
 import { trackedPrs } from "../src/github.ts";
@@ -46,6 +47,8 @@ Agents: ${AGENTS.join(", ")}
   todos snooze <id> WHEN
   todos ls [--json] [--project P] [--tag T] [dependency filters] [--all]   (hides done and dismissed unless --all)
   add, start, edit: [--blocked-by ID]... [--blocks ID]...   (one link shows on both todos)
+  add, start, edit: [--priority P]   (low, medium, high, urgent; default medium)
+  ls, next, activity: [--priority P | --min-priority P]   (matches effective priority)
   edit: [--remove-blocked-by ID]... [--remove-blocks ID]...
   dependency filters: [--blocked | --unblocked] [--blocked-by ID] [--blocks ID]
       (blocked requires an unfinished prerequisite; ID filters match direct links even after completion)
@@ -123,6 +126,24 @@ function links(raw: string[], base: string[] = [], remove: string[] = []): strin
   });
 }
 
+function priorityFlag(args: string[], name = "--priority") {
+  const value = takeFlag(args, name);
+  if (args.includes(name)) fail(`Use ${name} only once`);
+  return value === undefined ? undefined : guard(() => parsePriority(value));
+}
+
+function priorityFilter(args: string[]) {
+  const exact = priorityFlag(args), min = priorityFlag(args, "--min-priority");
+  if (exact && min) fail("Choose --priority or --min-priority");
+  return exact ? [exact] : min ? PRIORITIES.filter((p) => comparePriority(p, min) <= 0) : [];
+}
+
+function priorityText(t: Todo) {
+  const labels = getConfig().priorityLabels;
+  if (t.effective_priority !== t.priority) return ` priority=${labels[t.effective_priority]} (inherited, set to ${labels[t.priority]})`;
+  return t.priority === "medium" ? "" : ` priority=${labels[t.priority]}`;
+}
+
 function dependencyFlags(args: string[]) {
   return { blocked_by: takeAll(args, "--blocked-by"), blocks: takeAll(args, "--blocks") };
 }
@@ -181,6 +202,7 @@ const db = openDb();
 if (!cmd) usage();
 
 if (cmd === "add") {
+  const priority = priorityFlag(argv);
   const dependencies = dependencyFlags(argv);
   const tm = timing(argv);
   const note = takeFlag(argv, "--note");
@@ -193,7 +215,7 @@ if (cmd === "add") {
     guard(() => addTodo(db, {
       title, notes: note ?? null, due_at: tm.due ?? null, remind_at: tm.remind ?? null,
       remind_every_minutes: tm.every ?? null, links: links(tm.links),
-      source: "manual", status: "open", project: pf.project, tags, column, dependencies,
+      source: "manual", status: "open", project: pf.project, tags, column, dependencies, priority,
     })).id,
   );
 } else if (cmd === "move") {
@@ -212,6 +234,7 @@ if (cmd === "add") {
 } else if (cmd === "ls") {
   const json = takeBool(argv, "--json");
   const all = takeBool(argv, "--all");
+  const priorities = priorityFilter(argv);
   const matchesDependencies = dependencyFilter(argv);
   const pf = projectFlags(argv);
   const tags = [takeFlag(argv, "--tag")?.trim().toLowerCase(), ...pf.tags].filter(Boolean) as string[];
@@ -220,6 +243,7 @@ if (cmd === "add") {
   const todos = board.filter(
     (t) =>
       matchesDependencies(t) &&
+      (!priorities.length || priorities.includes(t.effective_priority)) &&
       (all || (t.status !== "done" && t.status !== "dismissed")) &&
       (!pf.project || t.project === pf.project) &&
       tags.every((g) => t.tags.includes(g)),
@@ -240,7 +264,7 @@ if (cmd === "add") {
       const prs = t.prs.map((p) => `  ${prSummary(p, cfg)}`).join("");
       const by = t.blocked_by.length ? ` blocked-by=${ids(t.blocked_by)}` : "";
       const blocks = t.blocks.length ? ` blocks=${ids(t.blocks)}` : "";
-      console.log(`${t.id}  [${cols.get(t.column_id ?? "") ?? t.status}]  (${t.project})  ${t.title}${tags}${st}${by}${blocks}${due}${rem}${sess}${t.stale ? " stale" : ""}${refs}${prs}`);
+      console.log(`${t.id}  [${cols.get(t.column_id ?? "") ?? t.status}]  (${t.project})  ${t.title}${tags}${priorityText(t)}${st}${by}${blocks}${due}${rem}${sess}${t.stale ? " stale" : ""}${refs}${prs}`);
     }
   }
 } else if (cmd === "done" || cmd === "dismiss") {
@@ -262,6 +286,7 @@ if (cmd === "add") {
   const unlink = takeAll(argv, "--unlink");
   const note = takeFlag(argv, "--note");
   const autoClose = takeFlag(argv, "--auto-close");
+  const priority = priorityFlag(argv);
   const dependencies = {
     ...dependencyFlags(argv),
     remove_blocked_by: takeAll(argv, "--remove-blocked-by"),
@@ -269,6 +294,7 @@ if (cmd === "add") {
   };
   if (argv.length) usage();
   const patch: Parameters<typeof patchTodo>[2] = { dependencies };
+  if (priority) patch.priority = priority;
   if (title !== undefined) patch.title = title.trim() || fail("Empty title");
   if (pf.project) patch.project = pf.project;
   if (add.length || remove.length) {
@@ -302,6 +328,7 @@ if (cmd === "add") {
     console.log(id);
   }
 } else if (cmd === "start") {
+  const priority = priorityFlag(argv);
   const dependencies = dependencyFlags(argv);
   const pf = projectFlags(argv);
   const tags = [...takeAll(argv, "--tag"), ...pf.tags];
@@ -311,7 +338,7 @@ if (cmd === "add") {
   const title = argv.join(" ").trim();
   if (!title) usage();
   const todo = guard(() => addTodo(db, {
-    title, notes: note ?? null, status: "in_progress", source: "claude", project: pf.project, tags, dependencies,
+    title, notes: note ?? null, status: "in_progress", source: "claude", project: pf.project, tags, dependencies, priority,
     due_at: tm.due ?? null, remind_at: tm.remind ?? null, remind_every_minutes: tm.every ?? null, links: links(tm.links),
   }));
   attachSession(db, todo.id, { ...sess, role: "orchestrator" });
@@ -345,11 +372,12 @@ if (cmd === "add") {
   const quick = takeFlag(argv, "--view") ?? "all";
   if (!QUICK_KEYS.some((key) => key === quick)) fail(`Unknown view "${quick}". Use ${QUICK_KEYS.join(", ")}.`);
   const search = takeFlag(argv, "--search") ?? "";
+  const priorities = priorityFilter(argv);
   const matchesDependencies = dependencyFilter(argv);
   const json = takeBool(argv, "--json");
   if (argv.length > (cmd === "next" ? 1 : 0)) usage();
   const columns = listColumns(db);
-  const board = filterBoard(listTodos(db).filter(matchesDependencies), listEvents(db), columns, listProjects(db), { projects, tags, quick }, search);
+  const board = filterBoard(listTodos(db).filter(matchesDependencies), listEvents(db), columns, listProjects(db), { projects, tags, quick, priorities }, search);
   if (cmd !== "next") {
     const activity = board.events.slice(0, ACTIVITY_LIMIT);
     if (json) console.log(JSON.stringify(activity, null, 2));
@@ -368,9 +396,10 @@ if (cmd === "add") {
     const detail = pr?.turn_reason ?? t.status_reason ?? t.handoff;
     const links = [...new Set([...t.links, ...(pr ? [pr.url] : [])])];
     const url = `http://127.0.0.1:${process.env.PORT ?? 4747}/#${t.id}`;
-    if (json) console.log(JSON.stringify({ id: t.id, title: t.title, project: t.project, reason, detail, links, url }, null, 2));
+    if (json) console.log(JSON.stringify({ id: t.id, title: t.title, project: t.project, priority: t.priority,
+      effective_priority: t.effective_priority, reason, detail, links, url }, null, 2));
     else {
-      console.log(`${t.id}  ${t.title} · ${reason}`);
+      console.log(`${t.id}  ${t.title} · ${reason}${priorityText(t)}`);
       if (detail) console.log(detail);
       console.log([url, ...links].join(" · "));
     }

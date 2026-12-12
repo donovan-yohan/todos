@@ -1,5 +1,6 @@
 import { DEFAULT_LINK_CONFIG, type LinkConfig, normalizeConfig } from "../src/config.ts";
 import type { Dependencies } from "../src/dependencies.ts";
+import { DEFAULT_LABELS, PRIORITIES, type Priority } from "../src/priority.ts";
 import { ACTIVITY_LIMIT, filterBoard, type QuickKey, type View } from "../src/filters.ts";
 import { describeUrl, linkify, openUrl, references } from "../src/links.ts";
 import { byBoardPosition, myPr, rankNext, waitedSince, type NextReason } from "../src/next.ts";
@@ -17,6 +18,7 @@ type Session = {
 type AgentInfo = { id: string; label: string; icon: string };
 type TerminalInfo = { id: string; label: string; available: boolean; missing: string };
 type Todo = Dependencies & {
+  priority: Priority;
   id: string; title: string; notes: string | null; status: Status;
   due_at: string | null; remind_at: string | null; reminded_at: string | null;
   created_at: string; updated_at: string; completed_at: string | null; last_activity_at: string | null;
@@ -155,6 +157,7 @@ let search = "";
 let selectedId: string | null = null;
 let sidebarHoverId: string | null = null;
 let linkCfg: LinkConfig = DEFAULT_LINK_CONFIG;
+let labels = DEFAULT_LABELS;
 let cfgRev = 0;
 let agents: AgentInfo[] = [];
 let term: TerminalInfo = { id: "", label: "", available: true, missing: "" };
@@ -421,7 +424,7 @@ const QUICK: { key: QuickKey; label: string; ico: string }[] = [
   { key: "recent", label: "Added recently", ico: "+" },
 ];
 
-const filtersActive = () => view.quick !== "all" || view.projects.length > 0 || view.tags.length > 0 || !!search;
+const filtersActive = () => view.quick !== "all" || view.projects.length > 0 || view.tags.length > 0 || !!view.priorities?.length || !!search;
 
 function renderFilters() {
   const countedColumns = new Set(columns.filter((c) => countColumnOverrides.get(c.id) ?? DEFAULT_COUNT_TYPES.has(c.type)).map((c) => c.id));
@@ -444,8 +447,12 @@ function renderFilters() {
   // Archived and empty projects stay hidden unless they are a selected filter.
   const shownProjects = projects.map((p) => ({ p, n: count((t) => t.project === p.id) }))
     .filter(({ p, n }) => view.projects.includes(p.id) || (!p.archived && n > 0));
+  const selected = view.priorities ?? [];
   const html = `<div class="fgroup" data-g="quick"><p>Views</p><span class="hl"></span>${QUICK.map((q) =>
     `<button type="button" class="qf${view.quick === q.key ? " on" : ""}" data-quick="${q.key}"><span class="ico">${q.ico}</span>${q.label}<i>${count(board.quick[q.key]) || ""}</i></button>`).join("")}</div>`
+    + `<div class="fgroup priorities"><p>Priority<button type="button" data-hide-low>${selected.length ? "Reset" : "Hide " + esc(labels.low)}</button></p>`
+    + PRIORITIES.map((key) => `<button type="button" data-priority="${key}" aria-pressed="${selected.includes(key)}"
+        class="qf level-${key}${selected.includes(key) ? " on" : ""}"><span class="dot"></span>${esc(labels[key])}<i>${count((t) => t.effective_priority === key) || ""}</i></button>`).join("") + "</div>"
     + (shownProjects.length ? `<div class="fgroup"><p>Projects</p>${shownProjects.map(({ p, n }) =>
       `<button type="button" class="qf p-${p.id}${view.projects.includes(p.id) ? " on" : ""}" data-project="${esc(p.id)}"><span class="dot"></span>${esc(p.name)}<i>${n || ""}</i></button>`).join("")}</div>` : "")
     + (tags.length ? `<div class="fgroup"><p>Tags</p>${tags.map(([g, n]) =>
@@ -486,6 +493,8 @@ filtersEl.addEventListener("click", (e) => {
   if (d.quick) view.quick = d.quick === view.quick ? "all" : d.quick;
   if (d.project) view.projects = toggle(view.projects, d.project);
   if (d.tag) view.tags = toggle(view.tags, d.tag);
+  if (d.priority) view.priorities = toggle(view.priorities ?? [], d.priority);
+  if (d.hideLow !== undefined) view.priorities = view.priorities?.length ? [] : PRIORITIES.filter((key) => key !== "low");
   if (d.clear) { view = emptyView(); search = searchEl.value = ""; }
   saveView();
   render();
@@ -551,7 +560,10 @@ function cardNode(t: Todo) {
   const desc = el.querySelector(".desc")!;
   const notes = live(t) ? (t.handoff || (t.notes ?? "").split("\n").filter((l) => l.trim()).slice(0, 2).join(" ")).trim() : "";
   if (desc.textContent !== notes) desc.innerHTML = cardText(esc(notes));
-  const foot = (t.project !== "general" ? `<span class="pchip">${cardText(esc(projectName(t.project)))}</span>` : "") + dependencyBadges(t) + footLinks(t)
+  const level = t.effective_priority;
+  const priority = live(t) && (level !== "medium" || level !== t.priority)
+    ? `<span class="priority level-${level}">${cardText(esc(labels[level]) + (level !== t.priority ? " · inherited" : ""))}</span>` : "";
+  const foot = priority + (t.project !== "general" ? `<span class="pchip">${cardText(esc(projectName(t.project)))}</span>` : "") + dependencyBadges(t) + footLinks(t)
     + t.tags.map((g) => `<span class="tag" style="--c:${tagColor(g)}">${cardText(`#${esc(g)}`)}</span>`).join("")
     + agentIcons(t);
   const footEl = el.querySelector<HTMLElement>(".foot")!;
@@ -1208,7 +1220,7 @@ function ageOf(t: Todo): { html: string; cls: string } {
 function renderSide(next: { t: Todo; reason: NextReason }[]) {
   reconcile(nextEl, next.length ? next.map(({ t, reason }) => item(`n:${t.id}`,
     `<span class="dot"></span><button type="button" class="t">${esc(t.title)}</button><span class="why ${NEXT_CLASS[reason]}">${esc(nextLabel(t, reason))}</span>`
-      + `<span class="tm">${(timing(t) ?? ageOf(t)).html}</span>`, `p-${t.project}`)).concat()
+      + `<span class="tm">${t.effective_priority === "medium" ? "" : `<span class="level-${t.effective_priority}">${esc(labels[t.effective_priority])}</span> · `}${(timing(t) ?? ageOf(t)).html}</span>`, `p-${t.project}`)).concat()
     : [item("n:empty", "Nothing pressing.", "empty")]);
   for (const el of nextEl.children) {
     const id = (el as HTMLElement).dataset.key?.slice(2);
@@ -1592,7 +1604,9 @@ function buildPanel(id: string) {
       <textarea data-f="notes" rows="4" placeholder="Notes"></textarea>
       <label class="linkbox">Links, one per line<textarea data-f="links" rows="2" placeholder="https://…" spellcheck="false"></textarea></label>
       <div class="fields">${field("Tags", "tags", "a, b")}${field("Due", "due_at", "fri 5pm")}${field("Remind", "remind_at", "3h")}${field("Repeat", "every", "3h")}</div>
-      <div class="controls"><label class="projbox">Project<select data-project aria-label="Project"></select></label></div>
+      <div class="fields"><label class="projbox">Project<select data-project aria-label="Project"></select></label>
+        <label>Priority<select data-level aria-label="Priority"></select></label></div>
+      <div class="inherited"></div>
       <div class="fields">${relations.map((key) => `<label>${directions[key]}<select data-dependency="${key}" aria-label="${directions[key]}"></select></label>`).join("")}</div>
       <div class="dependencies"></div>
       <div class="controls">
@@ -1628,6 +1642,7 @@ function buildPanel(id: string) {
       return void patchTodo(id, { dependencies: { [el.dataset.dependency]: [other] } }).catch(fail);
     }
     if (el.matches("[data-project]")) return void chooseProject(id, el as unknown as HTMLSelectElement);
+    if (el.matches("[data-level]")) return void patchTodo(id, { priority: el.value }).catch((e) => { fail(e); schedule(); });
     if (el.matches("[data-col]")) {
       const t = todoById(id);
       if (t) commitMove(t, el.value, null, null);
@@ -1680,6 +1695,13 @@ function updatePanel(p: HTMLElement, t: Todo, force: boolean) {
   if (psel.dataset.v !== popts) { psel.dataset.v = popts; psel.innerHTML = popts; }
   psel.value = t.project;
   psel.className = `p-${t.project}`;
+  const level = p.querySelector<HTMLSelectElement>("[data-level]")!;
+  const optsPriority = PRIORITIES.map((key) => `<option value="${key}">${esc(labels[key])}</option>`).join("");
+  if (level.dataset.v !== optsPriority) { level.dataset.v = optsPriority; level.innerHTML = optsPriority; }
+  level.value = t.priority;
+  level.className = `level-${t.priority}`;
+  setText(p.querySelector<HTMLElement>(".inherited")!, t.priority === t.effective_priority ? ""
+    : `Inherits ${labels[t.effective_priority]} while blocking another task.`);
   updateDependencies(p, t);
   const m = metaFor(t), meta = p.querySelector<HTMLElement>(".details-in > .meta")!;
   meta.className = `meta ${m?.cls ?? ""}`;
@@ -2044,6 +2066,7 @@ function aiChips(q: ReturnType<typeof parseQuickAdd>) {
 function renderPreview() {
   const q = parseQuickAdd(captureEl.value);
   reconcile(previewEl, [
+    ...(q.priority ? [chip("p:priority", esc(labels[q.priority]), `level-${q.priority}`)] : []),
     ...(q.project ? [chip("p:project", `<span class="dot"></span>${esc(projectName(q.project))}`, `p-${q.project}`)] : []),
     ...q.tags.map((t) => chip(`p:t:${t}`, `#${esc(t)}`, "tag", tagColor(t))),
     ...(q.due_at ? [chip("p:due", `due ${shortWhen(q.due_at)}`, "when")] : []),
@@ -2257,7 +2280,10 @@ function connect() {
 
 fetch("/api/config").then((r) => (r.ok ? r.json() : null)).then((d) => {
   if (!d?.links) return;
-  linkCfg = normalizeConfig(d).links;
+  const config = normalizeConfig(d);
+  linkCfg = config.links;
+  labels = config.priorityLabels;
+  renderPreview();
   if (Array.isArray(d.agents)) agents = d.agents;
   if (d.terminal) term = d.terminal;
   if (d.github) github = d.github;

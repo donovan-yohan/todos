@@ -7,12 +7,13 @@ import { addEvent, type EventKind } from "./events.ts";
 import { todoPrRefs, todoTurn } from "./pr.ts";
 import { GENERAL, resolveProject } from "./projects.ts";
 import { normalizeTags } from "./tags.ts";
+import { parsePriority, type Priority } from "./priority.ts";
 import {
   AGENT_STATUSES, type AgentStatus, type PrState, type PrStatus, type SessionRole, type Todo, type TodoPr,
   type TodoSession, type TodoSource, type TodoStatus, newId, nowIso,
 } from "./db.ts";
 
-const COLS = `id, title, notes, status, due_at, remind_at, reminded_at, source,
+const COLS = `id, title, notes, status, priority, due_at, remind_at, reminded_at, source,
   created_at, updated_at, completed_at, last_activity_at, project, tags,
   link, links, remind_every_minutes, due_notified_at, agent_status, status_reason, status_by, status_at,
   waiting_on, handoff, handoff_at, pr_state, pr_checked_at, auto_close, pr_turn, column_id, position`;
@@ -52,7 +53,7 @@ function hydrateAll(db: Database, rows: Row[]): Todo[] {
     const own = sessions.filter((x) => x.todo_id === r.id);
     return {
       ...r,
-      ...dependencies(r.id),
+      ...dependencies(r.id, r.priority),
       work_status: (r.column_id && types.get(r.column_id)) || null,
       tags: normalizeTags(JSON.parse(r.tags || "[]")),
       links,
@@ -215,6 +216,7 @@ export function patchSession(
 }
 
 export type AddInput = {
+  priority?: Priority;
   title: string;
   notes?: string | null;
   status?: TodoStatus;
@@ -265,11 +267,12 @@ function insertTodo(db: Database, input: AddInput): Todo {
   const links = parseLinks([input.link, ...(input.links ?? [])]);
   db.query(
     `INSERT INTO todos (
-      id, title, notes, status, due_at, remind_at, reminded_at, source,
+      id, title, notes, status, priority, due_at, remind_at, reminded_at, source,
       created_at, updated_at, completed_at, last_activity_at, project, tags, link, links, remind_every_minutes, column_id, position
-    ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
-    id, input.title, input.notes ?? null, status, input.due_at ?? null, input.remind_at ?? null,
+    id, input.title, input.notes ?? null, status, input.priority === undefined ? "medium" : parsePriority(input.priority),
+    input.due_at ?? null, input.remind_at ?? null,
     input.source ?? "manual",
     ts, ts, input.last_activity_at ?? (status === "in_progress" ? ts : null),
     resolveProject(db, input.project ?? GENERAL).id, JSON.stringify(normalizeTags(input.tags ?? [])),
@@ -295,6 +298,7 @@ export function moveTodo(db: Database, id: string, ref: string, index = 0): Todo
 }
 
 export type PatchInput = Partial<{
+  priority: Priority;
   dependencies: DependencyChanges;
   title: string; notes: string | null; status: TodoStatus;
   due_at: string | null; remind_at: string | null; reminded_at: string | null;
@@ -335,6 +339,7 @@ function updateTodo(db: Database, id: string, patch: PatchInput): Todo | null {
   const existing = getTodo(db, id);
   if (!existing) return null;
   const next = { ...existing, ...patch, updated_at: nowIso() };
+  next.priority = parsePriority(next.priority);
   next.project = resolveProject(db, next.project).id;
   next.tags = normalizeTags(next.tags);
   // `links` replaces the list; a lone `link` is the old single-link form and replaces it with one entry.
@@ -357,13 +362,13 @@ function updateTodo(db: Database, id: string, patch: PatchInput): Todo | null {
     next.due_notified_at = null;
   }
   db.query(
-    `UPDATE todos SET title=?, notes=?, status=?, due_at=?, remind_at=?, reminded_at=?,
+    `UPDATE todos SET title=?, notes=?, status=?, priority=?, due_at=?, remind_at=?, reminded_at=?,
       updated_at=?, completed_at=?, last_activity_at=?, project=?, tags=?,
       link=?, links=?, remind_every_minutes=?, due_notified_at=?, agent_status=?, status_reason=?, status_by=?,
       status_at=?, waiting_on=?, handoff=?, handoff_at=?, pr_state=?, pr_checked_at=?, auto_close=?, column_id=?, position=?
      WHERE id=?`,
   ).run(
-    next.title, next.notes, next.status, next.due_at, next.remind_at, next.reminded_at,
+    next.title, next.notes, next.status, next.priority, next.due_at, next.remind_at, next.reminded_at,
     next.updated_at, next.completed_at, next.last_activity_at, next.project,
     JSON.stringify(next.tags), next.link, JSON.stringify(next.links), next.remind_every_minutes, next.due_notified_at,
     next.agent_status, next.status_reason, next.status_by, next.status_at, next.waiting_on,

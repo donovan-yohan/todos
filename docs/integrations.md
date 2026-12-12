@@ -68,6 +68,8 @@ args = ["mcp"]
 
 The server offers `list_todos`, `add_todo`, `update_todo`, `complete_todo`, and `attach_session`. Give the client the same data directory as the board. These tools can change local tasks.
 
+Use `priority` on `add_todo` or `update_todo` to set `low`, `medium`, `high` or `urgent`. On `list_todos`, the same field filters by [effective priority](../README.md#set-priorities), including priority inherited from open tasks.
+
 ### Update a linked Claude Code session
 
 The optional hook updates an existing session link when a session starts or ends. It never creates a task. Merge these entries into `~/.claude/settings.json`. Replace `/path/to/todos` with the absolute path to this checkout.

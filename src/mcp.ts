@@ -4,6 +4,7 @@ import { detectAgent } from "./agents/index.ts";
 import { fromCategory, resolveProject } from "./projects.ts";
 import { normalizeTags } from "./tags.ts";
 import { type Todo, openDb } from "./db.ts";
+import { PRIORITIES, parsePriority } from "./priority.ts";
 import {
   type PatchInput, DEFAULT_WAIT_REMIND, addTodo, moveTodo, attachSession, getTodo, listTodos, markDone, parseAgentStatus,
   parseAutoClose, parseRole, patchTodo,
@@ -19,6 +20,7 @@ const SERVER_INFO = { name: "todos", version: "0.1.0" };
 const INSTRUCTIONS = "Manage local todos, reminders, and linked sessions. Times accept 30m, 3h, tomorrow 9am, fri 5pm, eod.";
 
 const str = { type: "string" } as const;
+const PRIORITY = { type: "string", enum: PRIORITIES };
 const WHEN = { type: "string", description: "30m, 3h, 2d, tomorrow 2pm, fri 10am, eod, 2026-12-10 15:00 (local); empty clears" };
 const TAGS = { type: "array", items: str };
 const LINKS = { type: "array", items: str, description: "URLs; replaces the current list. The first is the primary link." };
@@ -35,7 +37,7 @@ export const tools = () => [
       type: "object",
       properties: {
         status: { type: "string", enum: ["active", "all", "open", "in_progress", "done", "dismissed"] },
-        project: PROJECT, category: CATEGORY, tag: str,
+        project: PROJECT, category: CATEGORY, tag: str, priority: { ...PRIORITY, description: "Effective priority, including open dependencies" },
         agent_status: { type: "string", enum: ["blocked", "waiting_on_reply", "needs_review", "any"] },
         stale: { type: "boolean" }, query: { type: "string", description: "Case-insensitive title and notes match" },
       },
@@ -48,7 +50,7 @@ export const tools = () => [
     inputSchema: {
       type: "object",
       properties: {
-        title: str, notes: str, project: PROJECT, category: CATEGORY, tags: TAGS,
+        title: str, notes: str, project: PROJECT, category: CATEGORY, tags: TAGS, priority: PRIORITY,
         due: WHEN, remind: WHEN, every: { type: "string", description: "Repeat reminder: 30m, 3h, 1d" }, link: str, links: LINKS,
         column: COLUMN,
       },
@@ -64,7 +66,7 @@ export const tools = () => [
       type: "object",
       properties: {
         id: str, status: STATUS, reason: str, waiting: str, handoff: str, remind: WHEN, due: WHEN, tags: TAGS,
-        project: PROJECT, category: CATEGORY, link: str, links: LINKS, title: str, notes: str,
+        project: PROJECT, category: CATEGORY, link: str, links: LINKS, title: str, notes: str, priority: PRIORITY,
         auto_close: { type: "string", enum: ["pr", "off"] }, column: COLUMN,
       },
       required: ["id"],
@@ -112,10 +114,12 @@ function projectArgs(db: Database, a: Args) {
 function listFiltered(db: Database, a: Args) {
   const status = s(a.status) ?? "active";
   const q = s(a.query)?.toLowerCase();
+  const priority = a.priority === undefined ? undefined : parsePriority(a.priority);
   const { project, tag } = projectArgs(db, a);
   return listTodos(db).filter((t) =>
     (status === "all" || (status === "active" ? t.status === "open" || t.status === "in_progress" : t.status === status))
     && (!project || t.project === project)
+    && (!priority || t.effective_priority === priority)
     && (!tag || t.tags.includes(tag))
     && (!a.tag || t.tags.includes(String(a.tag).toLowerCase()))
     && (!a.agent_status || (a.agent_status === "any" ? !!t.agent_status : t.agent_status === a.agent_status))
@@ -126,6 +130,7 @@ function listFiltered(db: Database, a: Args) {
 function updateTodo(db: Database, a: Args, by: string | null) {
   const t = need(db, a.id);
   const p: PatchInput = {};
+  if (a.priority !== undefined) p.priority = parsePriority(a.priority);
   if (a.title !== undefined) p.title = String(a.title).trim() || (() => { throw new Error("Empty title"); })();
   if (a.notes !== undefined) p.notes = s(a.notes) || null;
   const { project, tag } = projectArgs(db, a);
@@ -158,6 +163,7 @@ export function callTool(db: Database, name: string, a: Args, by: string | null)
       const { project, tag } = projectArgs(db, a);
       return addTodo(db, {
         title: (a.title as string).trim(), notes: s(a.notes) ?? null, project,
+        priority: a.priority === undefined ? undefined : parsePriority(a.priority),
         tags: normalizeTags([...normalizeTags(a.tags ?? []), ...(tag ? [tag] : [])]), due_at: when(a.due), link: s(a.link) ?? null, links: a.links === undefined ? [] : strings(a.links), remind_every_minutes: every,
         remind_at: when(a.remind) ?? (every ? new Date(Date.now() + every * 60_000).toISOString() : null),
         column: s(a.column),

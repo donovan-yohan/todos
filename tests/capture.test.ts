@@ -21,6 +21,14 @@ let n = 0;
 const mem = () => { process.env.TODOS_DB = join(dir, `t${++n}.db`); return openDb(); };
 
 describe("POST /api/parse", () => {
+  test("explicit priority survives capture and ordinary prose has no automatic trigger", async () => {
+    const db = mem();
+    const plain = await handleCapture(post("Review ASAP"), db, async () => null);
+    expect(await plain.json()).toMatchObject({ title: "Review ASAP", priority: "medium" });
+    const urgent = await handleCapture(post("Review priority:urgent #review"), db, async () => null);
+    expect(await urgent.json()).toMatchObject({ title: "Review", priority: "urgent", tags: ["review"] });
+    db.close();
+  });
   test("AI fills gaps", async () => {
     const r = await handleParse(post("follow up with Sam tomorrow afternoon"), ai({ remind_at: remindAt, waiting_on: "Sam" }));
     const body = await r.json() as any;

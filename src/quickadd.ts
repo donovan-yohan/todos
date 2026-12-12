@@ -1,7 +1,9 @@
 import { type ProjectRef, knownProjects, matchProject } from "./project-match.ts";
 import { parseDuration, parseWhen } from "./when.ts";
+import { isPriority, type Priority } from "./priority.ts";
 
 export type QuickAdd = {
+  priority?: Priority;
   title: string;
   /** Project slug from an @token naming an existing project. */
   project: string | null;
@@ -16,7 +18,7 @@ export type QuickAdd = {
 
 const TAG = /^#([\p{L}\p{N}][\p{L}\p{N}_\-/.]*)$/u;
 const URL_RE = /^https?:\/\/\S+$/i;
-const KEYED = /^(due|remind|every):(.*)$/i;
+const KEYED = /^(due|remind|every|priority):(.*)$/i;
 
 /** @slug or @name of an existing project; hyphens do not count, so @oncall finds on-call. */
 function project(word: string, list: ProjectRef[]): string | null {
@@ -57,6 +59,12 @@ export function parseQuickAdd(input: string, now = new Date(), projects: Project
       continue;
     }
     const key = kv[1]!.toLowerCase();
+    if (key === "priority") {
+      const value = kv[2]!.toLowerCase();
+      if (isPriority(value)) out.priority = value;
+      else title.push(w);
+      continue;
+    }
     if (key === "every") {
       try { out.every_minutes = parseDuration(kv[2]!); } catch { title.push(w); }
       continue;

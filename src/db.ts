@@ -5,6 +5,7 @@ import { dirname } from "node:path";
 import { loadConfig } from "./config-file.ts";
 import { migrateProjects } from "./projects.ts";
 import { dbPath } from "./paths.ts";
+import type { Priority } from "./priority.ts";
 
 export { dbPath, logPath } from "./paths.ts";
 
@@ -16,6 +17,8 @@ export type Todo = {
   title: string;
   notes: string | null;
   status: TodoStatus;
+  priority: Priority;
+  effective_priority: Priority;
   due_at: string | null;
   remind_at: string | null;
   reminded_at: string | null;
@@ -186,6 +189,7 @@ export function openDb() {
     for (const [name, def] of Object.entries(defs)) if (!have.includes(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${def}`);
   };
   addMissing("todos", cols, {
+    priority: "TEXT NOT NULL DEFAULT 'medium' CHECK (priority IN ('low','medium','high','urgent'))",
     column_id: "TEXT", position: "REAL",
     agent_status: "TEXT", status_reason: "TEXT", status_by: "TEXT", status_at: "TEXT", waiting_on: "TEXT",
     handoff: "TEXT", handoff_at: "TEXT", pr_state: "TEXT", pr_checked_at: "TEXT", auto_close: "TEXT", pr_turn: "TEXT",

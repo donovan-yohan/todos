@@ -1,25 +1,44 @@
 import type { Database } from "bun:sqlite";
 import type { Todo } from "./db.ts";
+import { comparePriority, type Priority } from "./priority.ts";
 
-export type Dependencies = Pick<Todo, "blocked_by" | "blocks" | "is_blocked">;
+export type Dependencies = Pick<Todo, "blocked_by" | "blocks" | "is_blocked" | "effective_priority">;
 // Apply removals first so one edit can reverse a dependency.
 const operations = ["remove_blocked_by", "remove_blocks", "blocked_by", "blocks"] as const;
 export type DependencyChanges = Partial<Record<typeof operations[number], string[]>>;
 
 export function readDependencies(db: Database) {
   const byId = new Map<string, Dependencies>();
-  function entry(id: string): Dependencies {
-    if (!byId.has(id)) byId.set(id, { blocked_by: [], blocks: [], is_blocked: false });
+  function entry(id: string, priority: Priority): Dependencies {
+    if (!byId.has(id)) byId.set(id, { blocked_by: [], blocks: [], is_blocked: false, effective_priority: priority });
     return byId.get(id)!;
   }
   const edges = db.query(`
-    SELECT blocker, blocked, a.status IN ('open', 'in_progress') AND b.status IN ('open', 'in_progress') AS active
+    SELECT blocker, blocked, a.priority AS blockerPriority, b.priority AS blockedPriority,
+      a.status IN ('open', 'in_progress') AND b.status IN ('open', 'in_progress') AS active
     FROM todo_dependencies d JOIN todos a ON a.id = d.blocker JOIN todos b ON b.id = d.blocked
-    ORDER BY d.rowid`).all() as { blocker: string; blocked: string; active: number }[];
-  for (const { blocker, blocked, active } of edges) {
-    entry(blocker).blocks.push(blocked);
-    entry(blocked).blocked_by.push(blocker);
-    if (active) entry(blocked).is_blocked = true;
+    ORDER BY d.rowid`).all() as {
+      blocker: string; blocked: string; blockerPriority: Priority; blockedPriority: Priority; active: number;
+    }[];
+  const parents = new Map<Dependencies, Dependencies[]>();
+  for (const { blocker, blocked, blockerPriority, blockedPriority, active } of edges) {
+    const parent = entry(blocker, blockerPriority), child = entry(blocked, blockedPriority);
+    parent.blocks.push(blocked);
+    child.blocked_by.push(blocker);
+    if (!active) continue;
+    child.is_blocked = true;
+    if (!parents.has(child)) parents.set(child, []);
+    parents.get(child)!.push(parent);
+  }
+  // Propagate through open links before filtering. Each task can rise at most three times.
+  const pending = [...parents.keys()];
+  while (pending.length) {
+    const child = pending.pop()!;
+    for (const parent of parents.get(child) ?? []) {
+      if (comparePriority(child.effective_priority, parent.effective_priority) >= 0) continue;
+      parent.effective_priority = child.effective_priority;
+      pending.push(parent);
+    }
   }
   return entry;
 }

@@ -120,6 +120,79 @@ describe("Task dependencies", () => {
   });
 });
 
+describe("Priorities", () => {
+  function cli(...args: string[]) {
+    const result = run(...args);
+    expect(result.exitCode).toBe(0);
+    return result.stdout.toString().trim();
+  }
+
+  test("existing cards migrate to medium, and bad inputs never change the card", () => {
+    const old = addTodo(db, { title: "Existing" });
+    db.exec("ALTER TABLE todos DROP COLUMN priority");
+    db.close();
+    db = openDb();
+    expect(getTodo(db, old.id)).toEqual({ ...old, priority: "medium", effective_priority: "medium" });
+    expect(run("add", "Bad", "--priority", "ASAP").exitCode).toBe(1);
+    expect(run("edit", old.id, "--title", "Changed", "--priority", "highest").exitCode).toBe(1);
+    expect(run("ls", "--min-priority", "new").exitCode).toBe(1);
+    expect(run("next", "--priority", "low", "--min-priority", "high").exitCode).toBe(1);
+    expect(listTodos(db)).toEqual([old]);
+  });
+
+  test("urgent wins before the cutoff and deadlines, high lifts routine work, and filters compose", () => {
+    const urgent = cli("add", "Page", "--priority", "urgent", "--project", "on-call", "--tag", "support");
+    const high = cli("add", "Review", "--priority", "high");
+    for (let i = 0; i < 4; i++) addTodo(db, { title: "Ordinary" });
+    const low = cli("start", "Track", "--priority", "low", "--agent", "codex", "--session", "s2");
+    const past = addTodo(db, { title: "Past", due_at: new Date(Date.now() - 60000).toISOString() });
+    expect(JSON.parse(cli("next", "--json"))).toMatchObject({ id: urgent, priority: "urgent", effective_priority: "urgent" });
+    expect(cli("next", "1")).toContain(past.id);
+    expect(cli("next", "2")).toContain(high);
+    expect(cli("next", "--min-priority", "high", "1")).toContain(high);
+    expect(cli("next", "--priority", "low")).toContain(low);
+    expect(cli("ls", "--min-priority", "medium")).not.toContain(low);
+    expect(cli("ls", "--priority", "urgent", "--project", "on-call", "--tag", "support")).toContain(urgent);
+    expect(cli("activity", "--min-priority", "medium", "--json")).toBe("[]");
+    expect(cli("activity", "--priority", "low")).toContain("Track");
+    cli("edit", low, "--priority", "high");
+    expect(cli("next", "--priority", "high")).toContain(low);
+  });
+
+  test("the highest active dependent lifts the full chain across filters without changing saved priorities", () => {
+    const a = addTodo(db, { title: "Base", priority: "low" });
+    const b = addTodo(db, { title: "Middle", priority: "low", dependencies: { blocked_by: [a.id] } });
+    const c = addTodo(db, { title: "Top", project: "on-call", priority: "urgent", dependencies: { blocked_by: [b.id] } });
+    const d = addTodo(db, { title: "Other", priority: "high", dependencies: { blocked_by: [a.id] } });
+    expect(JSON.parse(cli("next", "--unblocked", "--priority", "urgent", "--project", "general", "--json")))
+      .toMatchObject({ id: a.id, priority: "low", effective_priority: "urgent" });
+    expect(cli("ls", "--priority", "urgent", "--unblocked")).toContain("inherited");
+    markDone(db, b.id);
+    expect(getTodo(db, a.id)?.effective_priority).toBe("high");
+    moveTodo(db, b.id, "todo");
+    expect(getTodo(db, a.id)?.effective_priority).toBe("urgent");
+    patchTodo(db, c.id, { dependencies: { remove_blocked_by: [b.id] } });
+    expect(getTodo(db, a.id)?.effective_priority).toBe("high");
+    moveTodo(db, d.id, "canceled");
+    expect(getTodo(db, a.id)).toMatchObject({ priority: "low", effective_priority: "low" });
+  });
+
+  test("a blocked urgent deadline stays visible after its prerequisite and before ordinary work", () => {
+    const base = addTodo(db, { title: "Base", priority: "low" });
+    const urgent = addTodo(db, { title: "Escalated", priority: "urgent", dependencies: { blocked_by: [base.id] },
+      due_at: new Date(Date.now() - 60000).toISOString() });
+    const high = addTodo(db, { title: "Other work", priority: "high" });
+    expect(rankNext(listTodos(db), listColumns(db), []).map(({ t }) => t.id)).toEqual([base.id, urgent.id, high.id]);
+    expect(cli("next", "1", "--unblocked")).toContain(high.id);
+  });
+
+  test("urgent cards bypass the three-card cutoff but never pull waiting or parked work into routine suggestions", () => {
+    for (const column of ["Waiting", "Backlog", "Done", "Canceled"]) addTodo(db, { column, title: column, priority: "urgent" });
+    const ids = Array.from({ length: 5 }, (_, i) => addTodo(db, { title: String(i), priority: "urgent" }).id);
+    expect(rankNext(listTodos(db), listColumns(db), []).map(({ t }) => t.id)).toEqual(ids.reverse());
+  });
+});
+
 describe("Next up", () => {
   function cli(...args: string[]) {
     const proc = run("next", ...args);
@@ -141,6 +214,7 @@ describe("Next up", () => {
     expect(JSON.parse(cli("--json", "2"))).toMatchObject({ id: third.id });
     expect(JSON.parse(cli("--json"))).toEqual({
       id: first.id, title: "First task", project: "general", reason: "up next", detail: null,
+      priority: "medium", effective_priority: "medium",
       links: ["https://example.com/task"], url: `http://127.0.0.1:4747/#${first.id}`,
     });
     expect(cli("3")).toBe("No Next up item at offset 3.");

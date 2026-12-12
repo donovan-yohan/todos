@@ -53,10 +53,14 @@ test("initialize, tools/list, add, update, list, complete over stdio", async () 
   const tools = (await rpc("tools/list")).result.tools.map((t: { name: string }) => t.name);
   expect(tools).toEqual(["list_todos", "add_todo", "update_todo", "complete_todo", "attach_session"]);
 
-  const added = await call("add_todo", { title: "From MCP", project: "oncall", tags: ["A"], due: "2d" });
+  const added = await call("add_todo", { title: "From MCP", project: "oncall", tags: ["A"], due: "2d", priority: "high" });
   expect(added.isError).toBe(false);
   expect(added.data).toMatchObject({ title: "From MCP", project: "on-call", tags: ["a"] });
   const id = added.data.id;
+  expect(added.data.priority).toBe("high");
+  expect((await call("update_todo", { id, priority: "urgent" })).data.priority).toBe("urgent");
+  expect((await call("list_todos", { priority: "high" })).data).toEqual([]);
+  expect((await call("update_todo", { id, priority: "top" })).isError).toBe(true);
   expect((await call("add_todo", { title: "bad", project: "nope" })).isError).toBe(true);
   const legacy = await call("add_todo", { title: "Old habit", category: "review" });
   expect(legacy.data).toMatchObject({ project: "general", tags: ["review"] });

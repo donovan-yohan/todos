@@ -1,6 +1,7 @@
 // Request handlers shared by server.ts and tests: validation for creating todos, plus AI-assisted /api/parse and /api/capture.
 import type { Database } from "bun:sqlite";
 import type { DependencyChanges } from "./dependencies.ts";
+import type { Priority } from "./priority.ts";
 import { mergeParse, parseWithAI, type AiParse, type Merged } from "./ai.ts";
 import { fromCategory } from "./projects.ts";
 import { parseQuickAdd } from "./quickadd.ts";
@@ -10,6 +11,7 @@ import { parseDuration, parseWhenIso } from "./when.ts";
 
 export type AiFn = (text: string) => Promise<AiParse | null>;
 export type TodoBody = {
+  priority?: Priority;
   dependencies?: DependencyChanges;
   title?: string; notes?: string; due_at?: string | null; remind_at?: string | null;
   /** Project slug or name. `category` is the deprecated form: feature and review become tags. */
@@ -31,6 +33,7 @@ export function createTodo(db: Database, body: TodoBody) {
   const legacy = body.category ? fromCategory(body.category) : {};
   return addTodo(db, {
     title: body.title.trim(),
+    priority: body.priority,
     notes: body.notes ?? null,
     due_at: when(body.due_at),
     remind_at: when(body.remind_at) ?? (repeat ? firstRemind(repeat) : null),
@@ -72,7 +75,7 @@ export async function handleCapture(req: Request, db: Database, ai: AiFn = parse
   const m = await smartParse(text, ai);
   let todo = createTodo(db, {
     title: m.title, project: m.project ?? undefined, tags: m.tags, due_at: m.due_at, remind_at: m.remind_at,
-    links: m.links, every: m.every_minutes ? `${m.every_minutes}m` : undefined, column,
+    links: m.links, priority: m.priority, every: m.every_minutes ? `${m.every_minutes}m` : undefined, column,
   });
   if (!todo) return json({ error: "title required" }, 400);
   if (m.waiting_on) todo = patchTodo(db, todo.id, { waiting_on: m.waiting_on, agent_status: "waiting_on_reply" }) ?? todo;

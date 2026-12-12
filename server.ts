@@ -124,6 +124,7 @@ const server = Bun.serve({
         const t = getTerminal();
         return json({
           links: getConfig().links,
+          priorityLabels: getConfig().priorityLabels,
           agents: AGENT_SPECS.map(({ id, label, icon }) => ({ id, label, icon })),
           terminal: { id: t.id, label: t.label, available: t.available(), missing: t.missing },
           github: prWatch.config(),
@@ -243,6 +244,7 @@ const server = Bun.serve({
     if (req.method === "PATCH" && !action) {
       const body = await req.json() as {
         dependencies?: TodoBody["dependencies"];
+        priority?: TodoBody["priority"];
         title?: string; notes?: string | null; due_at?: string | null;
         remind_at?: string | null; status?: "open" | "in_progress" | "done" | "dismissed";
         project?: string; category?: string; tags?: string[] | string; link?: string | null; links?: string[]; every?: string | null;
@@ -268,6 +270,7 @@ const server = Bun.serve({
       if (body.link !== undefined) patch.link = body.link;
       if (body.links !== undefined) patch.links = body.links;
       if (body.dependencies !== undefined) patch.dependencies = body.dependencies;
+      if (body.priority !== undefined) patch.priority = body.priority;
       if (body.tags !== undefined) patch.tags = normalizeTags(body.tags);
       if (legacy.tag) patch.tags = normalizeTags([...(patch.tags ?? getTodo(db, id)?.tags ?? []), legacy.tag]);
       if (body.title !== undefined) patch.title = body.title;

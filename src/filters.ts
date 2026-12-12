@@ -1,10 +1,10 @@
 import type { Todo } from "./db.ts";
 
-type FilterTodo = Pick<Todo, "id" | "title" | "notes" | "project" | "tags" | "status" | "due_at" | "created_at" | "column_id">
+type FilterTodo = Pick<Todo, "id" | "title" | "notes" | "project" | "tags" | "status" | "due_at" | "created_at" | "column_id" | "effective_priority">
   & Partial<Pick<Todo, "agent_status" | "status_reason" | "waiting_on" | "stale" | "is_blocked">>
   & { sessions: readonly unknown[] };
 type FilterEvent = { todo_id: string; kind: string; read_at: string | null };
-export type View = { quick: string; projects: string[]; tags: string[] };
+export type View = { quick: string; projects: string[]; tags: string[]; priorities?: string[] };
 export const QUICK_KEYS = ["all", "attention", "due", "agents", "waiting", "blocked", "quiet", "recent"] as const;
 export type QuickKey = typeof QUICK_KEYS[number];
 export const ACTIVITY_LIMIT = 80;
@@ -31,6 +31,7 @@ export function filterBoard<T extends FilterTodo, E extends FilterEvent>(
   const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean).map((w) => w.replace(/^#/, ""));
   const names = new Map(projects.map((p) => [p.id, p.name]));
   const matches = todos.filter((t) => {
+    if (view.priorities?.length && !view.priorities.includes(t.effective_priority)) return false;
     if (view.projects.length && !view.projects.includes(t.project)) return false;
     if (view.tags.length && !t.tags.some((tag) => view.tags.includes(tag))) return false;
     if (!test(t)) return false;
