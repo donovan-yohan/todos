@@ -14,12 +14,15 @@ export function filterBoard<T extends FilterTodo, E extends FilterEvent>(
   todos: T[], events: E[], columns: { id: string; type: string }[], projects: { id: string; name: string }[],
   view: View, search: string, now = Date.now(),
 ) {
-  const reminders = new Set(events.filter((e) => !e.read_at && (e.kind === "reminder" || e.kind === "due")).map((e) => e.todo_id));
+  const live = (t: T) => t.status === "open" || t.status === "in_progress";
+  const activeIds = new Set(todos.filter(live).map((t) => t.id));
+  const activity = events.filter((e) => activeIds.has(e.todo_id));
+  const reminders = new Set(activity.filter((e) => !e.read_at && (e.kind === "reminder" || e.kind === "due")).map((e) => e.todo_id));
   const waiting = new Set(columns.filter((c) => c.type === "waiting").map((c) => c.id));
   const quick: Record<QuickKey, (t: T) => boolean> = {
     all: () => true,
-    attention: (t) => ((t.status === "open" || t.status === "in_progress") && Date.parse(t.due_at ?? "") < now)
-      || t.agent_status === "blocked" || t.agent_status === "needs_review" || reminders.has(t.id),
+    attention: (t) => live(t) && (Date.parse(t.due_at ?? "") < now
+      || t.agent_status === "blocked" || t.agent_status === "needs_review" || reminders.has(t.id)),
     due: (t) => Date.parse(t.due_at ?? "") < now + 48 * 3_600_000,
     agents: (t) => t.sessions.length > 0,
     blocked: (t) => !!t.is_blocked,
@@ -40,5 +43,5 @@ export function filterBoard<T extends FilterTodo, E extends FilterEvent>(
     return words.every((w) => hay.includes(w));
   });
   const byId = new Map(matches.map((t) => [t.id, t]));
-  return { todos: matches, byId, events: events.filter((e) => byId.has(e.todo_id)), quick, reminders };
+  return { todos: matches, byId, events: activity.filter((e) => byId.has(e.todo_id)), quick, reminders };
 }
