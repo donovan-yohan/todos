@@ -24,6 +24,8 @@ To recognize short references, create `config.json` in the [data directory](../R
 
 This example links `ABC-12` to Linear and `PR 123` to the default GitHub repository. Slack channel and user links can open in the app when you supply the team ID. Slack messages and threads keep their web URLs. Use Command-click or Ctrl-click to open a web link.
 
+Use `todos add "Review PR #9" --link acme/docs#9` to specify the repository. Todos saves the full GitHub PR URL. `--unlink acme/docs#9` removes it. A bare `PR #9` uses the matching link on that card before the configured default. If two linked repositories have PR 9, the bare reference stays plain text. Write `acme/docs#9` in the text to choose one.
+
 ## Track GitHub pull requests
 
 For a PR stack, put each PR on its own task. Run `todos edit "$child" --blocked-by "$base"` with the two task IDs. Use `todos ls --blocks "$child"` to list its prerequisites. [Task dependencies](../README.md#set-the-order-of-work) follow the task's status. A merged PR clears a block when its task closes, either manually or through auto-close.

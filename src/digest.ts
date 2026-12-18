@@ -1,5 +1,5 @@
 import type { Todo } from "./db.ts";
-import { type LinkConfig, references } from "./links.ts";
+import { type LinkConfig, prContext, references } from "./links.ts";
 import { needsYou, prLabel } from "./pr.ts";
 
 export const DIGEST_GROUPS = [
@@ -71,7 +71,7 @@ export function buildDigest(todos: Todo[], base: string, cfg?: LinkConfig, now =
   const groups = groupDigest(todos, now);
   const item = (g: DigestGroup, t: Todo): DigestItem => ({
     id: t.id, title: t.title, detail: detailFor(g, t, now.getTime()), link: t.link, links: t.links, url: `${base}/#${t.id}`,
-    refs: references([t.title, t.notes, t.handoff, t.status_reason, t.waiting_on], cfg)
+    refs: references([t.title, t.notes, t.handoff, t.status_reason, t.waiting_on], cfg, prContext(t, cfg))
       .map((r) => r.href).filter((h) => !t.links.includes(h)),
   });
   const out = Object.fromEntries(DIGEST_GROUPS.map(([g]) => [g, groups[g].map((t) => item(g, t))])) as Record<DigestGroup, DigestItem[]>;

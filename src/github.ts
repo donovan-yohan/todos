@@ -3,7 +3,7 @@ import type { Database } from "bun:sqlite";
 import { getConfig, type LinkConfig } from "./config.ts";
 import type { PrState } from "./db.ts";
 import { addEvent } from "./events.ts";
-import { type PrRef, type Viewer, buildQueries, diffPr, parseBatch, prKey, prLabel, todoPrRefs } from "./pr.ts";
+import { type PrRef, type Viewer, buildQueries, diffPr, parseBatch, prKey, todoPrRefs } from "./pr.ts";
 import { applyTurn, getPrStatus, getTodo, listTodos, markDone, patchTodo, prunePrStatus, setPrState, upsertPrStatus } from "./store.ts";
 
 export const GH_TIMEOUT_MS = 20_000;
@@ -99,7 +99,7 @@ export async function syncPrs(db: Database, run: GhRun, viewer: Viewer, opts: { 
         const t = getTodo(db, id);
         if (!t) continue;
         for (const e of diffPr(prev, status)) {
-          addEvent(db, { todo_id: id, kind: e.kind, title: t.title, detail: [prLabel(status, cfg), e.detail].filter(Boolean).join(" · ") });
+          addEvent(db, { todo_id: id, kind: e.kind, title: t.title, detail: [status.key, e.detail].filter(Boolean).join(" · ") });
           res.changed = true;
         }
       }

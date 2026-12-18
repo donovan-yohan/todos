@@ -1,11 +1,27 @@
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_LINK_CONFIG } from "../src/config.ts";
-import { describeUrl, linkify, references } from "../src/links.ts";
+import { describeUrl, linkify, prContext, references } from "../src/links.ts";
 
 const ACME = { ...DEFAULT_LINK_CONFIG, linearWorkspace: "acme", linearPrefixes: ["ABC", "OPS"], githubOwner: "acme", githubDefaultRepo: "web", slackDomain: "acme" };
 const refs = (text: string, cfg = ACME) => references([text], cfg).map((r) => [r.label, r.href, r.kind]);
 
 describe("references", () => {
+  test("a handoff can qualify its own PR and retain a malformed Notion slug", () => {
+    const t = { title: "Review", links: [], handoff: "Merge acme/docs#9 (PR #9) https://notion.so/100%" };
+    expect(references([t.handoff], ACME, prContext(t, ACME)).map(r => r.href))
+      .toEqual(["https://github.com/acme/docs/pull/9", "https://notion.so/100%"]);
+  });
+
+  test("bare PRs use a unique matching card link, never an ambiguous default", () => {
+    const url = "https://github.com/other/docs/pull/9";
+    const links = [url, `${url}/files`];
+    expect(references(["Merge PR #9 and PR 10"], ACME, links).map(r => r.href))
+      .toEqual([url, "https://github.com/acme/web/pull/10"]);
+    expect(references(["PR#9"], DEFAULT_LINK_CONFIG, [url])[0]?.href).toBe(url);
+    expect(references(["PR#9"], ACME, [...links, "https://github.com/acme/api/pull/9"])).toEqual([]);
+    expect(references(["PR#9"], ACME)[0]?.href).toBe("https://github.com/acme/web/pull/9");
+  });
+
   test("Linear ids from the prefix list, case-insensitive, uppercase label", () => {
     expect(refs("fix ABC-1234 and abc-12")).toEqual([
       ["ABC-1234", "https://linear.app/acme/issue/ABC-1234", "linear"],

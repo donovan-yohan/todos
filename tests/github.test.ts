@@ -45,6 +45,16 @@ afterEach(() => {
 const where = (id: string) => getTodo(db, id)!.work_status;
 
 describe("references and query building", () => {
+  test("qualified text disambiguates bare mentions without an attached link", () => {
+    const refs = todoPrRefs({ links: [], title: "Review acme/docs#9 (PR #9)", notes: "Merge PR #9" }, getConfig().links);
+    expect(refs.map(r => r.key)).toEqual(["acme/docs#9"]);
+  });
+
+  test("an explicitly named second repo keeps its same-number PR", () => {
+    const refs = todoPrRefs({ links: [`${WEB}/9`], title: "Also acme/docs#9", notes: null }, getConfig().links);
+    expect(refs.map(r => r.key)).toEqual(["acme/web#9", "acme/docs#9"]);
+  });
+
   test("a todo's PRs: links, then title, then notes, deduped by key", () => {
     const refs = todoPrRefs({
       links: [`${WEB}/101`, "https://example.com/x", `${WEB}/101#issuecomment-1`],
@@ -212,7 +222,7 @@ describe("syncPrs", () => {
     const gh2 = fakeGh({ prs: { [url]: prNode(url, { reviewThreads: threads }), [`${WEB}/103`]: FIX[103]!, [`${WEB}/107`]: FIX[107]! } });
     await syncPrs(db, gh2.run, VIEWER);
     const evs = listEvents(db).filter((e) => e.kind === "comments");
-    expect(evs.map((e) => [e.kind, e.title, e.detail])).toEqual([["comments", "Ship gallery", "PR 101 · 2 new unresolved threads, 2 open"]]);
+    expect(evs.map((e) => [e.kind, e.title, e.detail])).toEqual([["comments", "Ship gallery", "acme/web#101 · 2 new unresolved threads, 2 open"]]);
     // Merging logs a merged event; no approved, CI or conflict kinds are ever emitted.
     await syncPrs(db, fakeGh({ prs: { [url]: prNode(url, { state: "MERGED", reviewThreads: threads }), [`${WEB}/103`]: FIX[103]!, [`${WEB}/107`]: FIX[107]! } }).run, VIEWER);
     expect(new Set(listEvents(db).map((e) => e.kind))).toEqual(new Set(["comments", "merged", "your_move"]));

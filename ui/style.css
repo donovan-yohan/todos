@@ -232,6 +232,7 @@ body.focus .card:is(.sel, :focus-within) { opacity: 1; transition: none; }
 .s-done .title, .s-dismissed .title { color: var(--faint); text-decoration: line-through; text-decoration-color: var(--faint); }
 a.pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 .5rem; font-size: .7rem; border-radius: var(--r-pill); background: var(--s2); color: color-mix(in srgb, var(--c) 85%, transparent); text-decoration: none; }
 a.pill:hover { background: var(--s3); color: var(--c); }
+.desc a.pill, .info a.pill { display: inline-block; vertical-align: bottom; }
 .tag { padding: 0 .5rem; font-size: .7rem; border-radius: var(--r-pill); background: var(--s2); color: color-mix(in srgb, var(--c) 70%, transparent); }
 .sig-blocked { color: var(--neon-red); }
 .tag.blocked_by { color: #ffb870; }

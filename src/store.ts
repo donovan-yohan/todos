@@ -4,6 +4,7 @@ import { STATUS_OF, type WorkStatus, columnForStatus, firstOfType, listColumns, 
 import { getConfig } from "./config.ts";
 import { changeDependencies, readDependencies, type Dependencies, type DependencyChanges } from "./dependencies.ts";
 import { addEvent, type EventKind } from "./events.ts";
+import { qualifiedPrUrl } from "./links.ts";
 import { todoPrRefs, todoTurn } from "./pr.ts";
 import { GENERAL, resolveProject } from "./projects.ts";
 import { normalizeTags } from "./tags.ts";
@@ -239,6 +240,8 @@ export type AddInput = {
 export function parseLink(input: string | null | undefined): string | null {
   const s = input?.trim();
   if (!s) return null;
+  const pr = qualifiedPrUrl(s);
+  if (pr) return pr;
   let u: URL;
   try { u = new URL(s); } catch { throw new Error(`Invalid link "${s}". Use an http(s) URL.`); }
   if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error(`Invalid link "${s}". Use an http(s) URL.`);

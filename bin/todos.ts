@@ -12,7 +12,7 @@ import { myPr, rankNext } from "../src/next.ts";
 import { addProject, deleteProject, fromCategory, listProjects, resolveProject, updateProject } from "../src/projects.ts";
 import { normalizeTags } from "../src/tags.ts";
 import { PRIORITIES, parsePriority, comparePriority } from "../src/priority.ts";
-import { references } from "../src/links.ts";
+import { prContext, references } from "../src/links.ts";
 import { prLabel, prSummary } from "../src/pr.ts";
 import { trackedPrs } from "../src/github.ts";
 import {
@@ -61,7 +61,7 @@ Agents: ${AGENTS.join(", ")}
 P: project slug or name. Projects: ${projectList()}
 WHEN: 30m, 3h, 2d, 1w, tomorrow, tomorrow 2pm, next business day, fri 10am, eod, 2026-12-10 15:00 (local time; "" clears)
 DURATION: 30m, 3h, 2d, 1w
-LINK: repeatable, appended and deduped; --link "" clears all; edit --unlink URL removes one`);
+LINK: URL or owner/repo#123; repeatable, appended and deduped; --link "" clears all; edit --unlink removes one`);
   process.exit(1);
 }
 
@@ -260,7 +260,7 @@ if (cmd === "add") {
       const sess = t.sessions.length ? ` sessions=${t.sessions.length}` : "";
       const tags = t.tags.length ? ` ${t.tags.map((x) => `#${x}`).join(" ")}` : "";
       const st = t.agent_status ? ` ${t.agent_status}${t.waiting_on ? `=${t.waiting_on}` : ""}` : "";
-      const refs = references([t.title, t.notes, t.handoff, t.status_reason, t.waiting_on, ...t.links], cfg).map((r) => ` ${r.href}`).join("");
+      const refs = references([t.title, t.notes, t.handoff, t.status_reason, t.waiting_on, ...t.links], cfg, prContext(t, cfg)).map((r) => ` ${r.href}`).join("");
       const prs = t.prs.map((p) => `  ${prSummary(p, cfg)}`).join("");
       const by = t.blocked_by.length ? ` blocked-by=${ids(t.blocked_by)}` : "";
       const blocks = t.blocks.length ? ` blocks=${ids(t.blocks)}` : "";
