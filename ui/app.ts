@@ -2,7 +2,7 @@ import { DEFAULT_LINK_CONFIG, type LinkConfig, normalizeConfig } from "../src/co
 import type { Dependencies } from "../src/dependencies.ts";
 import { DEFAULT_LABELS, PRIORITIES, type Priority } from "../src/priority.ts";
 import { ACTIVITY_LIMIT, filterBoard, type QuickKey, type View } from "../src/filters.ts";
-import { describeUrl, linkify, openUrl, references } from "../src/links.ts";
+import { describeUrl, linkify, openUrl, prContext, references } from "../src/links.ts";
 import { byBoardPosition, myPr, rankNext, waitedSince, type NextReason } from "../src/next.ts";
 import { type PrRow, parsePrUrl, prLabel, prParts, todoTurn } from "../src/pr.ts";
 import { setKnownProjects } from "../src/project-match.ts";
@@ -199,6 +199,7 @@ const live = (t: Todo) => t.status === "open" || t.status === "in_progress";
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 const everyText = (min: number) => (min % 1440 === 0 ? `${min / 1440}d` : min % 60 === 0 ? `${min / 60}h` : `${min}m`);
 const linksOf = (t: Todo) => t.links ?? (t.link ? [t.link] : []);
+const contextOf = (t: Todo) => prContext({ ...t, links: linksOf(t) }, linkCfg);
 const colOf = (t: Todo) => columns.find((c) => c.id === t.column_id) ?? null;
 const typeOf = (t: Todo) => colOf(t)?.type ?? null;
 const todoById = (id: string) => todos.find((t) => t.id === id) ?? null;
@@ -241,8 +242,8 @@ const refA = (r: { href: string; label: string; kind: string }, cls = "ref", tab
   const app = open !== r.href ? ` data-web="${esc(r.href)}" title="Cmd/Ctrl-click opens ${esc(r.href)}"` : "";
   return `<a class="${cls} k-${r.kind}" href="${esc(open)}"${app} target="_blank" rel="noopener noreferrer"${tabbable ? "" : ' tabindex="-1"'}>${vico(r.kind)}${esc(r.label)}</a>`;
 };
-const linked = (text: string | null | undefined, tabbable = false) =>
-  linkify(text ?? "", linkCfg).map((s) => (s.ref ? refA(s.ref, "ref", tabbable) : esc(s.text))).join("");
+const linked = (text: string | null | undefined, links: string[], { tabbable = false, pill = false } = {}) =>
+  linkify(text ?? "", linkCfg, links).map((s) => (s.ref ? refA(s.ref, pill ? "ref pill" : "ref", tabbable) : esc(s.text))).join("");
 
 // ---------- agents and link kinds ----------
 
@@ -372,10 +373,10 @@ function metaFor(t: Todo): { html: string; cls: string } | null {
   if (turn.turn === "me" && turn.reason && turn.pr) {
     return { html: `${esc(prLabel(turn.pr, linkCfg))} · ${esc(turn.reason)}`, cls: "sig-review" };
   }
-  const reason = t.status_reason ? ` · ${linked(t.status_reason)}` : "";
+  const reason = t.status_reason ? ` · ${linked(t.status_reason, contextOf(t))}` : "";
   if (t.agent_status === "blocked") return { html: `blocked${reason}`, cls: "sig-blocked" };
   if (t.agent_status === "needs_review") return { html: `needs review${reason}`, cls: "sig-review" };
-  if (t.agent_status === "waiting_on_reply") return { html: `waiting on ${t.waiting_on ? linked(t.waiting_on) : "reply"} · ${since(t.status_at)}`, cls: "sig-waiting" };
+  if (t.agent_status === "waiting_on_reply") return { html: `waiting on ${t.waiting_on ? linked(t.waiting_on, contextOf(t)) : "reply"} · ${since(t.status_at)}`, cls: "sig-waiting" };
   if (t.pr_state === "merged") return { html: "merged · done?", cls: "merged" };
   if (t.pr_state === "closed") return { html: "PR closed", cls: "" };
   if (turn.turn === "them" && turn.reason && typeOf(t) === "waiting") return { html: esc(turn.reason), cls: "merged" };
@@ -549,7 +550,9 @@ function cardNode(t: Todo) {
   el.toggleAttribute("data-sidebar-hover", t.id === sidebarHoverId);
   applyFocusRank(el, t.id);
   const title = el.querySelector<HTMLElement>(".title")!;
-  if (title.dataset.v !== `${cfgRev}:${t.title}`) { title.dataset.v = `${cfgRev}:${t.title}`; title.innerHTML = cardText(linked(t.title)); }
+  const context = contextOf(t);
+  const titleKey = JSON.stringify([cfgRev, t.title, context]);
+  if (title.dataset.v !== titleKey) { title.dataset.v = titleKey; title.innerHTML = cardText(linked(t.title, context)); }
   const when = whenFor(t), whenEl = el.querySelector<HTMLElement>(".when")!;
   setText(whenEl, when.text);
   whenEl.classList.toggle("urgent", when.urgent);
@@ -557,9 +560,10 @@ function cardNode(t: Todo) {
   meta.className = `meta ${m?.cls ?? ""}`;
   const metaHtml = cardText(m?.html ?? "");
   if (meta.innerHTML !== metaHtml) meta.innerHTML = metaHtml;
-  const desc = el.querySelector(".desc")!;
+  const desc = el.querySelector<HTMLElement>(".desc")!;
   const notes = live(t) ? (t.handoff || (t.notes ?? "").split("\n").filter((l) => l.trim()).slice(0, 2).join(" ")).trim() : "";
-  if (desc.textContent !== notes) desc.innerHTML = cardText(esc(notes));
+  const descKey = JSON.stringify([cfgRev, notes, context]);
+  if (desc.dataset.v !== descKey) { desc.dataset.v = descKey; desc.innerHTML = cardText(linked(notes, context, { pill: true })); }
   const level = t.effective_priority;
   const priority = live(t) && (level !== "medium" || level !== t.priority)
     ? `<span class="priority level-${level}">${cardText(esc(labels[level]) + (level !== t.priority ? " · inherited" : ""))}</span>` : "";
@@ -817,7 +821,7 @@ let menuCard: HTMLElement | null = null;
 /** Links on a todo: its links plus references in title and notes, deduped, Slack then Linear then GitHub then the rest. */
 function cardLinks(t: Todo) {
   const seen = new Set<string>();
-  const refs = [...linksOf(t).map((l) => describeUrl(l, linkCfg)), ...references([t.title, t.notes], linkCfg)].filter((r) => {
+  const refs = [...linksOf(t).map((l) => describeUrl(l, linkCfg)), ...references([t.title, t.notes], linkCfg, contextOf(t))].filter((r) => {
     const keys = [r.href, ...(r.kind === "linear" || r.kind === "github" ? [`${r.kind}:${r.label.toLowerCase()}`] : [])];
     if (keys.some((k) => seen.has(k))) return false;
     keys.forEach((k) => seen.add(k));
@@ -1232,7 +1236,7 @@ function renderSide(next: { t: Todo; reason: NextReason }[]) {
     const t = board.byId.get(e.todo_id);
     const acts = !e.read_at && (e.kind === "reminder" || e.kind === "due") && t && live(t)
       ? `<div class="acts"><button class="opt" data-snooze="1h">1h</button><button class="opt" data-snooze="3h">3h</button><button class="opt" data-snooze="tomorrow 9am">Tomorrow</button><button class="opt" data-done="1">Done</button></div>` : "";
-    const sub = e.detail ? `<div class="sub">${linked(e.detail, true)}</div>` : "";
+    const sub = e.detail ? `<div class="sub">${linked(e.detail, t ? contextOf(t) : [], { tabbable: true })}</div>` : "";
     const timed = (e.kind === "reminder" || e.kind === "due") && t ? timing(t, true) : null;
     const tm = timed ? `<span class="tm">${timed.html}</span>` : "";
     const el = item(`e:${e.id}`, `<span class="mark"></span><button type="button" class="t"><span class="kind">${KIND[e.kind] ?? e.kind}</span> ${esc(e.title)}</button>`
@@ -1726,7 +1730,7 @@ function updatePanel(p: HTMLElement, t: Todo, force: boolean) {
 function infoLines(t: Todo): string[] {
   const out: string[] = [];
   const who = (iso?: string | null, by?: string | null) => `<span class="faint">${by ? `${esc(by)} · ` : ""}${rel(iso ?? null)}</span>`;
-  if (t.handoff) out.push(`<b>Handoff</b> ${linked(t.handoff)} ${who(t.handoff_at)}`);
+  if (t.handoff) out.push(`<b>Handoff</b> ${linked(t.handoff, contextOf(t), { pill: true, tabbable: true })} ${who(t.handoff_at)}`);
   for (const p of t.prs ?? []) {
     out.push(`<b>${esc(prLabel(p, linkCfg))}</b> · ${esc(prParts(p).join(" · "))}`
       + ` <span class="faint">· ${p.updated_at ? `updated ${rel(p.updated_at)}` : `checked ${rel(p.checked_at)}`}</span>`);
@@ -1734,8 +1738,8 @@ function infoLines(t: Todo): string[] {
   if (t.auto_close === "pr") out.push(`<b>Auto-close</b> <span class="faint">${t.pr_state === "merged" ? "PRs merged" : "when every linked PR merges"}</span>`);
   if (!github.available && github.hint && cardLinks(t).some((r) => parsePrUrl(r.href))) out.push(`<b>PRs</b> <span class="faint">${esc(github.hint)}</span>`);
   if (t.agent_status) out.push(`<b>Status</b> ${who(t.status_at, t.status_by)}`);
-  const refs = references([t.notes], linkCfg);
-  if (refs.length) out.push(`<b>Refs</b> ${refs.map((r) => refA(r)).join(" · ")}`);
+  const refs = references([t.notes], linkCfg, contextOf(t));
+  if (refs.length) out.push(`<b>Refs</b> ${refs.map((r) => refA(r, "ref pill", true)).join(" · ")}`);
   out.push(`<b>Created</b> <span class="faint">${rel(t.created_at)}${t.completed_at ? ` · closed ${rel(t.completed_at)}` : ""}</span>`);
   return out;
 }
@@ -2073,7 +2077,7 @@ function renderPreview() {
     ...(q.remind_at ? [chip("p:remind", `remind ${shortWhen(q.remind_at)}`, "when")] : []),
     ...(q.every_minutes ? [chip("p:every", `every ${everyText(q.every_minutes)}`, "when")] : []),
     ...q.links.map((l) => chip(`p:link:${l}`, linkChip(describeUrl(l, linkCfg)), "link")),
-    ...references([q.title], linkCfg).map((r) => chip(`p:r:${r.href}`, linkChip(r), `ref k-${r.kind}`)),
+    ...references([q.title], linkCfg, prContext(q, linkCfg)).map((r) => chip(`p:r:${r.href}`, linkChip(r), `ref k-${r.kind}`)),
     ...aiChips(q),
   ]);
 }

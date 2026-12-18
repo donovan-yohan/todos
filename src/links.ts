@@ -8,7 +8,14 @@ export type LinkKind = "linear" | "github" | "slack" | "notion" | "url";
 export type Ref = { href: string; label: string; kind: LinkKind };
 export type Segment = { text: string; ref?: Ref };
 
-const ghPull = (c: LinkConfig, owner: string, repo: string, n: string) => `https://github.com/${owner}/${repo}/pull/${n}`;
+export const PULL = /^https:\/\/github\.com\/([A-Za-z0-9][\w.-]*)\/([\w.-]+)\/pull\/(\d+)(?:[/?#]|$)/;
+const qualified = /([A-Za-z0-9][\w.-]*)\/((?!\.{1,2}#)[\w.-]+)#(\d+)/;
+const ghPull = (owner: string, repo: string, n: string) => `https://github.com/${owner}/${repo}/pull/${n}`;
+
+export function qualifiedPrUrl(text: string) {
+  const m = qualified.exec(text);
+  return m?.[0] === text ? ghPull(m[1]!, m[2]!, m[3]!) : null;
+}
 
 /** Short display label and kind for a URL. */
 export function describeUrl(url: string, c: LinkConfig = DEFAULT_LINK_CONFIG): Ref {
@@ -34,7 +41,8 @@ export function describeUrl(url: string, c: LinkConfig = DEFAULT_LINK_CONFIG): R
 
 /** The page title from a slug like "Travel-Guide-0123...ef"; an id-only URL like /p/<id> has none. */
 function notionTitle(parts: string[]): string {
-  const last = decodeURIComponent(parts.at(-1) ?? "");
+  let last: string;
+  try { last = decodeURIComponent(parts.at(-1) ?? ""); } catch { return "Notion page"; }
   const title = last.replace(/-?[0-9a-f]{32}$/i, "").replace(/-/g, " ").trim();
   return title && title !== "p" && !/^[0-9a-f]{32}$/i.test(last.replace(/-/g, "")) ? `Notion: ${title}` : "Notion page";
 }
@@ -43,9 +51,9 @@ function notionTitle(parts: string[]): string {
 const B = "(?<![\\w/.-])";
 const E = "(?![\\w-])";
 
-type Pattern = { re: RegExp; ref: (m: RegExpExecArray) => Ref };
+type Pattern = { re: RegExp; ref: (m: RegExpExecArray) => Ref | undefined };
 
-function patterns(c: LinkConfig): Pattern[] {
+function patterns(c: LinkConfig, links: string[] | null): Pattern[] {
   const slack = (path: string, id: string): Ref => ({ href: `https://${c.slackDomain}.slack.com/${path}/${id}`, label: id, kind: "slack" });
   const list: Pattern[] = [
     {
@@ -53,17 +61,31 @@ function patterns(c: LinkConfig): Pattern[] {
       ref: (m) => describeUrl(m[0], c),
     },
     {
-      re: new RegExp(`${B}([A-Za-z0-9][\\w.-]*)/([A-Za-z][\\w.-]*)#(\\d+)${E}`, "g"),
-      ref: (m) => ({ href: ghPull(c, m[1]!, m[2]!, m[3]!), label: m[0], kind: "github" }),
+      re: new RegExp(`${B}${qualified.source}${E}`, "g"),
+      ref: (m) => ({ href: ghPull(m[1]!, m[2]!, m[3]!), label: m[0], kind: "github" }),
+    },
+    {
+      re: new RegExp(`${B}(?:pr\\s?#?|pr-)(\\d+)${E}`, "gi"),
+      ref: (m) => {
+        if (!links) return undefined;
+        const n = m[1]!;
+        let match: string | undefined;
+        for (const link of links) {
+          const pr = PULL.exec(link);
+          if (!pr || pr[3] !== n) continue;
+          const url = ghPull(pr[1]!, pr[2]!, n);
+          if (match && match.toLowerCase() !== url.toLowerCase()) return undefined;
+          match = url;
+        }
+        if (match) return describeUrl(match, c);
+        if (c.githubOwner && c.githubDefaultRepo) return describeUrl(ghPull(c.githubOwner, c.githubDefaultRepo, n), c);
+      },
     },
   ];
   if (c.githubOwner && c.githubDefaultRepo) {
     list.push({
       re: new RegExp(`${B}([A-Za-z][\\w.-]*)#(\\d+)${E}`, "g"),
-      ref: (m) => ({ href: ghPull(c, c.githubOwner, m[1]!, m[2]!), label: m[0], kind: "github" }),
-    }, {
-      re: new RegExp(`${B}(?:pr\\s?#?|pr-)(\\d+)${E}`, "gi"),
-      ref: (m) => ({ href: ghPull(c, c.githubOwner, c.githubDefaultRepo, m[1]!), label: `PR ${m[1]}`, kind: "github" }),
+      ref: (m) => ({ href: ghPull(c.githubOwner, m[1]!, m[2]!), label: m[0], kind: "github" }),
     });
   }
   if (c.slackDomain) {
@@ -85,8 +107,8 @@ function patterns(c: LinkConfig): Pattern[] {
 }
 
 /** Split text into plain and linked segments, left to right; URLs win ties so ids inside them are not linked twice. */
-export function linkify(text: string, c: LinkConfig = DEFAULT_LINK_CONFIG): Segment[] {
-  const ps = patterns(c);
+export function linkify(text: string, c: LinkConfig = DEFAULT_LINK_CONFIG, links: string[] | null = []): Segment[] {
+  const ps = patterns(c, links);
   const out: Segment[] = [];
   let pos = 0;
   while (pos < text.length) {
@@ -105,10 +127,23 @@ export function linkify(text: string, c: LinkConfig = DEFAULT_LINK_CONFIG): Segm
   return out;
 }
 
+/** Collect only explicit PRs before resolving bare numbers, regardless of mention order. */
+export function prContext(t: {
+  title: string; notes?: string | null; links: string[];
+  handoff?: string | null; status_reason?: string | null; waiting_on?: string | null;
+}, c: LinkConfig = DEFAULT_LINK_CONFIG) {
+  const urls = [...t.links];
+  for (const text of [t.title, t.notes, t.handoff, t.status_reason, t.waiting_on]) {
+    if (!text || !/#|\/pull\//.test(text)) continue;
+    for (const { ref } of linkify(text, c, null)) if (ref && PULL.test(ref.href)) urls.push(ref.href);
+  }
+  return urls;
+}
+
 /** Distinct links found across the given texts, in order. */
-export function references(texts: (string | null | undefined)[], c: LinkConfig = DEFAULT_LINK_CONFIG): Ref[] {
+export function references(texts: (string | null | undefined)[], c: LinkConfig = DEFAULT_LINK_CONFIG, links: string[] = []): Ref[] {
   const seen = new Map<string, Ref>();
-  for (const t of texts) if (t) for (const s of linkify(t, c)) if (s.ref && !seen.has(s.ref.href)) seen.set(s.ref.href, s.ref);
+  for (const t of texts) if (t) for (const s of linkify(t, c, links)) if (s.ref && !seen.has(s.ref.href)) seen.set(s.ref.href, s.ref);
   return [...seen.values()];
 }
 

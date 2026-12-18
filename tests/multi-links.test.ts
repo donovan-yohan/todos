@@ -23,6 +23,14 @@ const run = (...args: string[]) => {
 const ls = (id: string) => (JSON.parse(run("ls", "--json", "--all").out) as { id: string; link: string | null; links: string[] }[]).find((t) => t.id === id)!;
 
 describe("links column", () => {
+  test("repository-qualified PR links round-trip as canonical URLs", () => {
+    const id = run("start", "Review PR #9", "--link", "acme/docs#9").out;
+    expect(ls(id).links).toEqual(["https://github.com/acme/docs/pull/9"]);
+    expect(run("edit", id, "--unlink", "acme/docs#9", "--link", "other/docs#9").code).toBe(0);
+    expect(ls(id).links).toEqual(["https://github.com/other/docs/pull/9"]);
+    expect(run("add", "Invalid", "--link", "docs#9").code).not.toBe(0);
+  });
+
   test("migrates link into links and keeps link as links[0]", () => {
     const db = openDb();
     const t = addTodo(db, { title: "old", link: "https://example.com/a" });

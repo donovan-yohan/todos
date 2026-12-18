@@ -2,14 +2,12 @@
 
 import { DEFAULT_LINK_CONFIG, type LinkConfig } from "./config.ts";
 import type { PrStatus, PrTurn, TodoPr } from "./db.ts";
-import { describeUrl, references } from "./links.ts";
+import { describeUrl, prContext, PULL, references } from "./links.ts";
 
 /** A todo's PR as the dashboard receives it. */
 export type PrRow = TodoPr;
 export type PrRef = { key: string; owner: string; repo: string; number: number; url: string };
 export type Via = TodoPr["via"];
-
-const PULL = /^https:\/\/github\.com\/([A-Za-z0-9][\w.-]*)\/([\w.-]+)\/pull\/(\d+)(?:[/?#]|$)/;
 
 export const prKey = (owner: string, repo: string, n: number) => `${owner.toLowerCase()}/${repo.toLowerCase()}#${n}`;
 
@@ -23,15 +21,15 @@ export function parsePrUrl(href: string): PrRef | null {
 /** PRs a todo references: its links, then its title, then its notes. Deduped by key; the first mention wins. */
 export function todoPrRefs(t: { links: string[]; title: string; notes: string | null }, cfg: LinkConfig = DEFAULT_LINK_CONFIG) {
   const out: (PrRef & { via: Via })[] = [];
-  // A bare "PR 18" in text resolves to the default repo; when a link already names PR 18 in another repo, it means that one.
   const add = (href: string, via: Via) => {
     const r = parsePrUrl(href);
-    if (!r || out.some((x) => x.key === r.key || (via !== "link" && x.number === r.number))) return;
+    if (!r || out.some((x) => x.key === r.key)) return;
     out.push({ ...r, via });
   };
   for (const l of t.links) add(l, "link");
-  for (const r of references([t.title], cfg)) if (r.kind === "github") add(r.href, "title");
-  for (const r of references([t.notes], cfg)) if (r.kind === "github") add(r.href, "notes");
+  const context = prContext({ title: t.title, notes: t.notes, links: t.links }, cfg);
+  for (const r of references([t.title], cfg, context)) if (r.kind === "github") add(r.href, "title");
+  for (const r of references([t.notes], cfg, context)) if (r.kind === "github") add(r.href, "notes");
   return out;
 }
 
