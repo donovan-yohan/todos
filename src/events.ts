@@ -30,7 +30,8 @@ export function addEvent(db: Database, e: { todo_id: string; kind: EventKind; ti
 
 /** Unread first, then by urgency, then newest. Read events follow, newest first. */
 export function listEvents(db: Database, limit = KEEP): TodoEvent[] {
-  const rows = db.query("SELECT id, todo_id, kind, title, detail, by, created_at, read_at FROM events ORDER BY id DESC LIMIT ?")
+  const rows = db.query(`SELECT e.* FROM events e JOIN todos t ON t.id = e.todo_id
+    WHERE t.status IN ('open', 'in_progress') ORDER BY e.id DESC LIMIT ?`)
     .all(limit) as TodoEvent[];
   return rows.sort((a, b) =>
     Number(Boolean(a.read_at)) - Number(Boolean(b.read_at))

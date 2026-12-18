@@ -32,7 +32,7 @@ todos add "Check the contact form" --project website --due "tomorrow 2pm"
 todos next --project website
 ```
 
-Select Website in the left sidebar. **Next up** ranks the matching tasks. **Activity** shows their reminders, deadlines, and updates. Click either heading to toggle focus mode. The highest priority card stays at full opacity, the next three fade in steps, and the other cards shrink to their titles. Hover over a card to brighten it or select it to see the details.
+Select Website in the left sidebar. **Next up** ranks the matching tasks. **Activity** shows their reminders, deadlines, and updates. Completing or canceling a task removes it from both lists. Click either heading to toggle focus mode. The highest priority card stays at full opacity, the next three fade in steps, and the other cards shrink to their titles. Hover over a card to brighten it or select it to see the details.
 
 Next up puts actionable urgent tasks first. It then checks overdue tasks, agents asking for help, reviews and pull requests that need you, unread reminders, and tasks due today. For routine work, higher priority comes first. Ties keep the existing order by activity for In Progress and board position for Todo. Drag cards to change their order.
 

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { addColumn, deleteColumn, listColumns, resolveColumn, updateColumn } from "../src/columns.ts";
 import { openDb } from "../src/db.ts";
 import { addEvent, listEvents, markRead } from "../src/events.ts";
+import { filterBoard } from "../src/filters.ts";
 import { rankNext } from "../src/next.ts";
 import { fireDueReminders } from "../src/reminders.ts";
 import { addTodo, attachSession, getTodo, listTodos, markDone, moveTodo, patchTodo, setAgentStatus, setWaiting, upsertPrStatus } from "../src/store.ts";
@@ -413,6 +414,26 @@ describe("columns", () => {
 });
 
 describe("activity log", () => {
+  test("moving to Done removes read and unread activity even before the event feed refreshes", () => {
+    const open = addTodo(db, { title: "Still open" });
+    const done = addTodo(db, { title: "Finished" });
+    addEvent(db, { todo_id: open.id, kind: "handoff", title: open.title });
+    addEvent(db, { todo_id: done.id, kind: "review", title: done.title });
+    markRead(db);
+    addEvent(db, { todo_id: done.id, kind: "reminder", title: done.title });
+    const events = listEvents(db);
+    expect(events).toHaveLength(3);
+
+    moveTodo(db, done.id, "Done");
+    const columns = listColumns(db);
+    const board = filterBoard(listTodos(db), events, columns, [], { quick: "all", projects: [], tags: [] }, "");
+    expect(board.byId.get(done.id)?.status).toBe("done");
+    expect(board.events.map(e => e.todo_id)).toEqual([open.id]);
+    expect(board.reminders.has(done.id)).toBe(false);
+    expect(rankNext(board.todos, columns, events).some(({ t }) => t.id === done.id)).toBe(false);
+    expect(listEvents(db, 1).map(e => e.todo_id)).toEqual([open.id]);
+  });
+
   test("reminders, deadlines, agent signals, and handoffs are logged", async () => {
     const past = new Date(Date.now() - 60_000).toISOString();
     const a = addTodo(db, { title: "remind me", remind_at: past, due_at: past });
