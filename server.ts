@@ -125,7 +125,7 @@ const server = Bun.serve({
         return json({
           links: getConfig().links,
           priorityLabels: getConfig().priorityLabels,
-          agents: AGENT_SPECS.map(({ id, label, icon }) => ({ id, label, icon })),
+          agents: AGENT_SPECS.map(({ id, label, icon, desktop }) => ({ id, label, icon, desktop: desktop?.label })),
           terminal: { id: t.id, label: t.label, available: t.available(), missing: t.missing },
           github: prWatch.config(),
         });
@@ -340,9 +340,9 @@ const server = Bun.serve({
         const status = { unknown_agent: 400, unavailable: 501, no_cwd: 500, failed: 500 }[result.reason];
         return json({ ok: false, error: result.error }, status);
       }
-      patchSession(db, sess.id, {
+      patchSession(db, sess.id, result.pane ? {
         pane_id: result.pane.id, pane_group: result.pane.group, ...(result.action === "resumed" ? { pane_closed: 0 } : {}),
-      });
+      } : {});
       lastVersion = dataVersion(db);
       pushTodos();
       return json(result);

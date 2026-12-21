@@ -15,7 +15,7 @@ type Session = {
   id: number; agent: string; session_id: string | null; cwd: string | null;
   pane_id?: string | null; pane_closed: number; last_seen_at: string; role?: "orchestrator" | "worker";
 };
-type AgentInfo = { id: string; label: string; icon: string };
+type AgentInfo = { id: string; label: string; icon: string; desktop?: string };
 type TerminalInfo = { id: string; label: string; available: boolean; missing: string };
 type Todo = Dependencies & {
   priority: Priority;
@@ -251,7 +251,9 @@ const linked = (text: string | null | undefined, links: string[], { tabbable = f
 const GENERIC_AGENT = `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M5 7l2 1.5L5 10M8.5 10.5H11"/></svg>`;
 const agentOf = (id: string): AgentInfo => agents.find((a) => a.id === id) ?? { id, label: id, icon: GENERIC_AGENT };
 const shortCwd = (cwd: string | null) => (cwd ?? "").replace(/^\/(?:Users|home)\/[^/]+/, "~");
-const paneHint = (s: Session) => (!s.pane_id ? "resume" : s.pane_closed ? "pane closed" : "pane");
+const desktopFor = (s: Session) => s.session_id && agentOf(s.agent).desktop;
+const canOpen = (s: Session) => term.available || !!desktopFor(s);
+const paneHint = (s: Session) => term.available && s.pane_id && !s.pane_closed ? "pane" : desktopFor(s) ? "desktop" : s.pane_closed ? "pane closed" : "resume";
 const sessionTip = (s: Session) => `${agentOf(s.agent).label}${s.cwd ? ` · ${shortCwd(s.cwd)}` : ""}`;
 
 /** Vendor marks from Simple Icons (CC0), drawn in the link's color. Plain URLs and unknown hosts get none. */
@@ -835,8 +837,8 @@ const copy = (text: string, what: string) =>
   navigator.clipboard.writeText(text).then(() => flash(`Copied ${what}`), () => flash(`Could not copy ${what}`, true));
 
 function menuHtml(t: Todo) {
-  const off = term.available ? "" : ` aria-disabled="true" title="${esc(term.missing)}"`;
   const agentRows = t.sessions.map((s) => {
+    const off = canOpen(s) ? "" : ` aria-disabled="true" title="${esc(term.missing)}"`;
     const a = agentOf(s.agent), hint = paneHint(s);
     return `<button type="button" role="menuitem" class="mi" data-session="${s.id}"${off || ` title="${esc(sessionTip(s))}"`}>`
       + `<span class="mico">${a.icon}</span><span class="ml">${esc(a.label)}</span>`
@@ -1712,19 +1714,19 @@ function updatePanel(p: HTMLElement, t: Todo, force: boolean) {
   if (meta.innerHTML !== (m?.html ?? "")) meta.innerHTML = m?.html ?? "";
   p.querySelector<HTMLElement>(".snooze")!.hidden = !live(t);
   p.querySelector<HTMLElement>("[data-act=clear]")!.hidden = !t.agent_status;
-  p.querySelector<HTMLElement>("[data-act=open]")!.hidden = !(term.available && t.sessions.length);
+  p.querySelector<HTMLElement>("[data-act=open]")!.hidden = !t.sessions.length || !canOpen(t.sessions[0]!);
   const info = p.querySelector<HTMLElement>(".info")!;
   const html = infoLines(t).map((l) => `<div>${l}</div>`).join("");
   if (info.innerHTML !== html) info.innerHTML = html;
   const sessions = p.querySelector<HTMLElement>(".sessions")!;
-  const sig = JSON.stringify([cfgRev, term.available, ...t.sessions.map((s) => [s.id, s.agent, s.cwd, s.pane_closed, s.role])]);
+  const sig = JSON.stringify([cfgRev, term.available, ...t.sessions.map((s) => [s.id, s.agent, s.session_id, s.cwd, s.pane_closed, s.role])]);
   if (sessions.dataset.v === sig) return;
   sessions.dataset.v = sig;
   sessions.innerHTML = t.sessions.map((s) => `<div class="sess"><span class="aico" title="${esc(agentOf(s.agent).label)}">${agentOf(s.agent).icon}</span>`
     + `<span>${esc(agentOf(s.agent).label)}</span>`
     + (s.role ? `<span class="role${s.role === "orchestrator" ? " orch" : ""}">${s.role}</span>` : "")
     + `<span class="faint">${esc(shortCwd(s.cwd))}${s.pane_closed ? " · pane closed" : ""}</span>`
-    + (term.available ? `<button type="button" class="opt" data-session="${s.id}">Open</button>` : "") + `</div>`).join("");
+    + (canOpen(s) ? `<button type="button" class="opt" data-session="${s.id}">Open</button>` : "") + `</div>`).join("");
 }
 
 function infoLines(t: Todo): string[] {
@@ -1745,7 +1747,6 @@ function infoLines(t: Todo): string[] {
 }
 
 async function openSession(id: string, sessionRowId?: number) {
-  if (!term.available) return flash(term.missing || "Sessions cannot be opened", true);
   try {
     const r = await post(`/api/todos/${id}/open${sessionRowId ? `?session=${sessionRowId}` : ""}`);
     flash(r.warning || r.detail || "Opened");

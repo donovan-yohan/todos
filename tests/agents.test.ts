@@ -19,6 +19,8 @@ describe("agent registry", () => {
   test("detectAgent from env and flags", () => {
     expect(detectAgent({ CLAUDE_CODE_SESSION_ID: "c1" })).toEqual({ agent: "claude", session_id: "c1" });
     expect(detectAgent({ CODEX_THREAD_ID: "x1" })).toEqual({ agent: "codex", session_id: "x1" });
+    expect(detectAgent({ HERMES_SESSION_ID: "h1" })).toEqual({ agent: "hermes", session_id: "h1" });
+    expect(detectAgent({ HERMES_SESSION_ID: "h1" }, "hermes", "h2")).toEqual({ agent: "hermes", session_id: "h2" });
     expect(detectAgent({ CLAUDE_CODE_SESSION_ID: "c1", CODEX_THREAD_ID: "x1" })).toEqual({ agent: "claude", session_id: "c1" });
     expect(detectAgent({ CLAUDE_CODE_SESSION_ID: "c1" }, "claude")).toEqual({ agent: "claude", session_id: "c1" });
     expect(detectAgent({ CLAUDE_CODE_SESSION_ID: "c1" }, "cursor")).toEqual({ agent: "cursor", session_id: null });
