@@ -30,7 +30,7 @@ function usage(): never {
       (always creates a new todo and links this session to it as orchestrator; use edit to retitle)
   todos attach <id> [--role worker|orchestrator] [--agent A] [--session ID]   (adds a link; keeps this session's other links)
   todos detach [id] [--agent A] [--session ID]   (removes the link to id; without id, the only link)
-  (agent is detected from CLAUDE_CODE_SESSION_ID or CODEX_THREAD_ID; otherwise pass --agent)
+  (agent is detected from CLAUDE_CODE_SESSION_ID, CODEX_THREAD_ID or HERMES_SESSION_ID; otherwise pass --agent)
 Agents: ${AGENTS.join(", ")}
   todos status [id] blocked|waiting|review|clear [--reason "..."]
   todos wait [id] "<who>" [--link URL]... [--remind WHEN]   (waiting on a reply; reminder defaults to ${DEFAULT_WAIT_REMIND})

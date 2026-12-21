@@ -129,6 +129,8 @@ Use `todos ls --all` to include completed and dismissed tasks, `todos columns` t
 
 Todos stores `todos.db` and optional settings in `~/.local/share/todos` by default. If you set `XDG_DATA_HOME`, it uses `$XDG_DATA_HOME/todos`. Set `TODOS_HOME` to override either location. `TODOS_DB` overrides the database file separately. Give the server and CLI the same settings. Set `PORT` to change the dashboard port.
 
+On macOS, **Open** tries Hermes Desktop for a linked Hermes session before starting a new Rex pane. [Link an agent session](docs/integrations.md#link-an-agent-session) to use it.
+
 The dashboard listens on `127.0.0.1`. Keep it local. The server can read GitHub activity through an authenticated `gh` installation. The [integration guide](docs/integrations.md) explains GitHub, link settings, agent sessions, Rex, MCP, and optional macOS tools.
 
 ## Contributing

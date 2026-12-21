@@ -48,15 +48,17 @@ todos status "$id" review --reason "Try moving between cards with the keyboard"
 
 For an existing task, use `todos attach "$id"` instead of creating another card. `todos detach "$id"` removes the session link. Linking a session records its working directory and available session and terminal identifiers in the local database.
 
-Todos detects Claude Code and Codex through their session environment variables. You can also supply `--agent` and `--session` to `start` or `attach`. Supported agent IDs are `claude`, `codex`, `cursor`, `hermes`, and `pi`.
+Todos detects Claude Code, Codex, and Hermes through their session environment variables. If `HERMES_SESSION_ID` is missing, pass `--agent hermes --session ID` to `start` or `attach`. Supported agent IDs are `claude`, `codex`, `cursor`, `hermes`, and `pi`.
 
 Use `todos wait "$id" "Sam"` to record a pending reply. The follow-up reminder defaults to 9 am on the next weekday. Override it with `--remind "fri 2pm"`. Use `todos status "$id" clear` to clear a status. A live linked session can keep a card in In Progress until the session ends.
 
 Use `todos status "$id" blocked --reason "…"` when an agent needs your help. Clearing this status leaves task dependencies intact. `todos ls --blocked` lists tasks with open prerequisites. An agent's request for help alone does not put a task in that list.
 
-### Open a session with Rex
+### Open a linked session
 
-Make the `rex` CLI available to the server. Select **Open** on a linked card to focus a live pane or resume a session. Enable Remote Control in Rex Settings under General to let Todos switch windows. Without Rex you can still record progress and link sessions.
+Select **Open** to focus a live Rex pane. If there is no live pane and the card has a Hermes session ID, Todos asks macOS to open that chat and bring Hermes Desktop to the front. This works without Rex.
+
+If macOS cannot open Hermes Desktop, Todos resumes the session in a new Rex pane. Without an ID, it uses `hermes --continue`. For terminal sessions, put `rex` on the server's PATH and enable Remote Control in Rex Settings under General so Todos can switch windows.
 
 ### Connect an MCP client
 

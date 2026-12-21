@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { hermes } from "../src/agents/hermes.ts";
 import { openSession, type OpenableSession } from "../src/open.ts";
 import type { LaunchOptions, PaneRef, Terminal, TerminalResult } from "../src/terminal/index.ts";
 
@@ -28,6 +29,36 @@ const sess = (o: Partial<OpenableSession> = {}): OpenableSession => ({
 });
 
 describe("openSession", () => {
+  test("opens the linked Hermes session without Rex or a working directory", async () => {
+    const f = fakeTerminal({ available: false });
+    const desktop = { label: "Hermes Desktop", open: async (id: string) => id === "local-123" };
+    const r = await openSession(sess({ agent: "hermes", session_id: "local-123", cwd: null }), f.term, [{ ...hermes, desktop }]);
+    expect(r).toEqual({ ok: true, action: "focused", detail: "Opened in Hermes Desktop", pane: null });
+    expect(f.launched).toEqual([]);
+  });
+
+  test("reuses a live Hermes pane but prefers Desktop over a new pane", async () => {
+    const f = fakeTerminal({ livePanes: ["live"] });
+    const opened: string[] = [];
+    const desktop = { label: "Hermes Desktop", open: async (id: string) => { opened.push(id); return true; } };
+    const specs = [{ ...hermes, desktop }];
+    await openSession(sess({ agent: "hermes", pane_id: "live", session_id: "first" }), f.term, specs);
+    await openSession(sess({ agent: "hermes", pane_id: "gone", session_id: "second" }), f.term, specs);
+    expect(opened).toEqual(["second"]);
+    expect(f.launched).toEqual([]);
+  });
+
+  test("falls back to Hermes CLI when Desktop cannot open the link or the ID is missing", async () => {
+    const f = fakeTerminal();
+    const opened: string[] = [];
+    const desktop = { label: "Hermes Desktop", open: async (id: string) => { opened.push(id); return false; } };
+    for (const session_id of ["h1", null]) {
+      await openSession(sess({ agent: "hermes", session_id }), f.term, [{ ...hermes, desktop }]);
+    }
+    expect(opened).toEqual(["h1"]);
+    expect(f.launched.map((o) => o.argv)).toEqual([["hermes", "--resume", "h1"], ["hermes", "--continue"]]);
+  });
+
   test("focuses a live pane", async () => {
     const f = fakeTerminal({ livePanes: ["p1"] });
     const r = await openSession(sess({ pane_id: "p1", pane_group: "g0" }), f.term);
